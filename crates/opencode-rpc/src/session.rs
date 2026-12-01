@@ -1,0 +1,157 @@
+//! One-off session requests, each on a server of its own that stops once
+//! answered: forking a session at handoff, creating one, and answering a
+//! prompt from a session's context. A server starts in about 0.2 s.
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::http::{self, Client};
+use crate::server::{self, Server};
+use crate::{CommandFactory, Error, ModelRef};
+
+/// How long a one-off server may take to print its address.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A session [`fork`] created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Forked {
+    /// The new session's ID.
+    pub session: String,
+    /// Where the copy of the source ends, when opencode reports it.
+    pub boundary: Option<Boundary>,
+}
+
+/// The last message of the source a fork copied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Boundary {
+    pub message: String,
+    /// The copy ends before `message` rather than with it.
+    pub before: bool,
+}
+
+/// Forks `session` into an independent session holding its messages,
+/// through the last or up to `before`, a message ID. The fork takes the
+/// source's model and permission rules; `archived` hides it from
+/// opencode's session lists. `timeout` bounds each request.
+pub fn fork(
+    command: &CommandFactory,
+    session: &str,
+    before: Option<&str>,
+    archived: bool,
+    timeout: Duration,
+) -> Result<Forked, Error> {
+    with_server(command, timeout, |client| {
+        let body = match before {
+            Some(before) => json!({"before": before}),
+            None => json!({}),
+        };
+        let answer = client.post(&format!("/api/session/{session}/fork"), &body)?;
+        let data = &answer["data"];
+        let id = data["id"]
+            .as_str()
+            .ok_or_else(|| Error::Protocol("the fork has no session ID".into()))?;
+        if archived {
+            archive(client, id)?;
+        }
+        let boundary = &data["fork"]["boundary"];
+        Ok(Forked {
+            session: id.to_owned(),
+            boundary: boundary["messageID"].as_str().map(|message| Boundary {
+                message: message.to_owned(),
+                before: boundary["type"] == "before",
+            }),
+        })
+    })
+}
+
+/// Creates an empty session in `directory`, on `model` or opencode's
+/// default, and returns its ID. `archived` hides it from opencode's
+/// session lists.
+pub fn create_session(
+    command: &CommandFactory,
+    directory: &Path,
+    model: Option<&ModelRef>,
+    archived: bool,
+    timeout: Duration,
+) -> Result<String, Error> {
+    with_server(command, timeout, |client| {
+        let mut body = json!({"location": {"directory": directory}});
+        if let Some(model) = model {
+            body["model"] = model.to_json();
+        }
+        let answer = client.post("/api/session", &body)?;
+        let id = answer["data"]["id"]
+            .as_str()
+            .ok_or_else(|| Error::Protocol("the new session has no ID".into()))?;
+        if archived {
+            archive(client, id)?;
+        }
+        Ok(id.to_owned())
+    })
+}
+
+/// Answers `prompt` from `session`'s full context without adding to its
+/// history, as for a selection action. Waits up to `timeout` for the
+/// model.
+pub fn generate(
+    command: &CommandFactory,
+    session: &str,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<String, Error> {
+    with_server(command, timeout, |client| {
+        match generate_with(client, session, prompt, timeout)? {
+            Value::String(text) => Ok(text),
+            _ => unreachable!(),
+        }
+    })
+}
+
+/// `generate` on a running server; the text as a JSON string.
+pub(crate) fn generate_with(
+    client: &Client,
+    session: &str,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<Value, Error> {
+    let mut answer = client.call(
+        "POST",
+        &format!("/api/session/{session}/generate"),
+        Some(&json!({"prompt": prompt})),
+        Some(timeout),
+    )?;
+    match answer["data"]["text"].take() {
+        Value::String(text) => Ok(Value::String(text)),
+        _ => Err(Error::Protocol("the answer has no text".into())),
+    }
+}
+
+pub(crate) fn archive(client: &Client, session: &str) -> Result<(), Error> {
+    client
+        .patch(
+            &format!("/api/session/{session}"),
+            &json!({"archived": true}),
+        )
+        .map(|_| ())
+}
+
+/// Runs `request` on a server started for it, then stops the server.
+fn with_server<T>(
+    command: &CommandFactory,
+    timeout: Duration,
+    request: impl FnOnce(&Client) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let password = http::password()?;
+    let (server, address) = Server::spawn(command(), &password, |_, _| {})
+        .map_err(|err| Error::Spawn(err.to_string()))?;
+    let answer = (|| {
+        let address = address.wait(STARTUP_TIMEOUT).map_err(Error::Startup)?;
+        let client = Client::new(&address, &password, timeout);
+        server::check_version(&client).map_err(Error::Startup)?;
+        request(&client)
+    })();
+    server.stop();
+    answer
+}
