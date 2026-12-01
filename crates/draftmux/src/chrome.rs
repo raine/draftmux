@@ -771,21 +771,29 @@ impl Chrome {
         let ready = shell_env::ShellEnv::ready(cx);
         self.new_draft = cx.spawn_in(window, async move |this, cx| {
             let env = ready.await;
-            // Runs claude, so off the UI thread.
-            let claude = cx
+            // Runs claude and agy, so off the UI thread.
+            let (claude, agy) = cx
                 .background_executor()
-                .spawn(async move { crate::chat::claude_program(&env).map(drop) })
+                .spawn(async move {
+                    (
+                        crate::chat::claude_program(&env).map(drop),
+                        crate::chat::agy_program(&env).map(drop),
+                    )
+                })
                 .await;
-            this.update_in(cx, |this, window, cx| this.create_blank(claude, window, cx))
-                .ok();
+            this.update_in(cx, |this, window, cx| {
+                this.create_blank(claude, agy, window, cx)
+            })
+            .ok();
         });
     }
 
-    /// Creates a blank draft, on Claude Code only if `claude` succeeded, and
-    /// selects it.
+    /// Creates a blank draft, on Claude Code or Antigravity only if `claude`
+    /// or `agy` succeeded, and selects it.
     fn create_blank(
         &mut self,
         claude: Result<(), String>,
+        agy: Result<(), String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -798,6 +806,7 @@ impl Chrome {
         let env = edit::Env {
             home: &home,
             claude: &|| claude.clone(),
+            agy: &|| agy.clone(),
             claude_config_dir: claude_config_dir.as_deref(),
         };
         let id = match drafts::create_blank(self.session.drafts_mut(), &settings, &env) {
@@ -1169,6 +1178,8 @@ impl Chrome {
         let kind = match draft.meta.backend {
             draftmux_storage::Backend::Claude(_) => edit::AgentKind::Pi,
             draftmux_storage::Backend::Pi(_) => edit::AgentKind::Claude,
+            // Antigravity drafts aren't offered a switch.
+            draftmux_storage::Backend::Agy(_) => return,
         };
         let Some(home) = std::env::home_dir() else {
             self.show_error("Couldn't switch agents: no home directory", cx);

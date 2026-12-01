@@ -34,6 +34,9 @@ pub enum Backend {
         profile_name: SharedString,
     },
     Claude,
+    /// Google Antigravity's `agy`, whose model and thinking level are its
+    /// session's configuration options.
+    Agy,
 }
 
 pub struct ChatModel {
@@ -128,6 +131,7 @@ impl ChatModel {
         let profile_name: SharedString = match &self.backend {
             Backend::Pi { profile_name } => profile_name.clone(),
             Backend::Claude => "Claude Code".into(),
+            Backend::Agy => "Antigravity".into(),
         };
         let picker = cx.new(|cx| {
             let mut picker = ModelPicker::new(profile_name, ModelList::Loading, cx);
@@ -226,7 +230,7 @@ impl ChatModel {
         }
         let set = self.agent.set_thinking(level);
         let what = match self.backend {
-            Backend::Pi { .. } => "Couldn’t change the thinking level",
+            Backend::Pi { .. } | Backend::Agy => "Couldn’t change the thinking level",
             Backend::Claude => "Couldn’t change the effort",
         };
         self.apply(set, what, cx);
@@ -274,6 +278,7 @@ impl ChatModel {
         let prefix = match self.backend {
             Backend::Pi { .. } => "π",
             Backend::Claude => "Claude",
+            Backend::Agy => "agy",
         };
         let Some(state) = &self.state else {
             return (format!("{prefix} …").into(), None);
@@ -286,6 +291,8 @@ impl ChatModel {
                 Some(running) => (format!("Claude {running}").into(), None),
                 None => ("Claude default model".into(), None),
             },
+            (Backend::Agy, None) => ("agy default model".into(), None),
+            (Backend::Agy, Some(model)) => (format!("agy {}", model.id).into(), None),
             (Backend::Claude, Some(model)) => (
                 format!("Claude {}", model.id).into(),
                 state
@@ -307,7 +314,10 @@ impl ChatModel {
                 model.provider, model.id
             )
             .into(),
-            (Backend::Pi { .. }, None) => "Click to switch the model".into(),
+            (Backend::Pi { .. } | Backend::Agy, None) => "Click to switch the model".into(),
+            (Backend::Agy, Some(model)) => {
+                format!("Set to {}. Click to switch the model.", model.id).into()
+            }
             (Backend::Claude, model) => {
                 let chosen = match model {
                     Some(model) => format!("Set to {}", model.id),
@@ -334,6 +344,7 @@ impl ChatModel {
                 state.thinking.clone().map(Into::into)
             }
             Backend::Claude => Some(state.thinking.as_deref().unwrap_or(AUTO).to_owned().into()),
+            Backend::Agy => state.thinking.clone().map(Into::into),
         }
     }
 
@@ -346,7 +357,7 @@ impl ChatModel {
             .as_ref()
             .is_none_or(|levels| match self.backend {
                 Backend::Pi { .. } => levels.len() > 1,
-                Backend::Claude => !levels.is_empty(),
+                Backend::Claude | Backend::Agy => !levels.is_empty(),
             })
     }
 
@@ -358,7 +369,8 @@ impl ChatModel {
         match (&self.backend, self.changeable()) {
             (Backend::Pi { .. }, false) => "The model doesn’t think.".into(),
             (Backend::Claude, false) => "The model has no effort setting.".into(),
-            (Backend::Pi { .. }, true) => {
+            (Backend::Agy, false) => "The model has no thinking setting.".into(),
+            (Backend::Pi { .. } | Backend::Agy, true) => {
                 format!("Thinking level {thinking}. Click to change it for this draft.").into()
             }
             (Backend::Claude, true) if auto => {
@@ -374,7 +386,7 @@ impl ChatModel {
     fn menu_items(&self) -> Vec<MenuItem<Option<String>>> {
         let current = self.state.as_ref().and_then(|state| state.thinking.clone());
         let heading = match self.backend {
-            Backend::Pi { .. } => "Thinking",
+            Backend::Pi { .. } | Backend::Agy => "Thinking",
             Backend::Claude => "Effort",
         };
         let item =

@@ -224,6 +224,9 @@ pub enum DraftBackend {
     /// The source's own agent: a Claude Code transcript continues on Claude
     /// Code, a pi session on pi.
     SameAsSource,
+    /// Google Antigravity's `agy`, starting fresh from a summary of the
+    /// source session.
+    Agy,
 }
 
 /// What a handed-off draft starts from.

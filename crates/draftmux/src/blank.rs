@@ -52,6 +52,7 @@ mod tests {
         Env {
             home,
             claude,
+            agy: &|| Err("no agy".into()),
             claude_config_dir: None,
         }
     }

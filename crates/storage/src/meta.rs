@@ -61,9 +61,9 @@ impl Meta {
     }
 
     /// Whether the draft's agent was ever sent a prompt, as far as its
-    /// session shows: a pi session file with a message, or a Claude Code
-    /// session with a transcript. A pi session file that can't be read
-    /// counts as started.
+    /// session shows: a pi session file with a message, or a Claude Code or
+    /// Antigravity session with a transcript. A pi session file that can't
+    /// be read counts as started.
     pub fn chat_started(&self) -> bool {
         match &self.backend {
             Backend::Pi(pi) => pi.session_file.as_ref().is_some_and(|file| {
@@ -75,6 +75,7 @@ impl Meta {
                 })
             }),
             Backend::Claude(claude) => claude.transcript.is_some(),
+            Backend::Agy(agy) => agy.transcript.is_some(),
         }
     }
 
@@ -87,15 +88,17 @@ impl Meta {
     pub fn pi(&self) -> Option<&PiSession> {
         match &self.backend {
             Backend::Pi(pi) => Some(pi),
-            Backend::Claude(_) => None,
+            Backend::Claude(_) | Backend::Agy(_) => None,
         }
     }
 
     /// Errors for a descriptor [`MetaFile`] would reject, so the store
     /// never writes one it couldn't read back.
     pub(crate) fn validate(&self) -> Result<(), String> {
-        let Backend::Claude(claude) = &self.backend else {
-            return Ok(());
+        let claude = match &self.backend {
+            Backend::Pi(_) => return Ok(()),
+            Backend::Agy(agy) => return self.validate_agy(agy),
+            Backend::Claude(claude) => claude,
         };
         if self.settings.selection_model.is_some() {
             return Err("a Claude draft has a pi selection_model".into());
@@ -134,6 +137,28 @@ impl Meta {
         }
         Ok(())
     }
+
+    fn validate_agy(&self, agy: &AgySession) -> Result<(), String> {
+        if self.settings.selection_model.is_some() {
+            return Err("an Antigravity draft has a pi selection_model".into());
+        }
+        if agy
+            .session_id
+            .as_deref()
+            .is_some_and(|id| id.trim().is_empty())
+        {
+            return Err("an Antigravity draft has an empty session_id".into());
+        }
+        if let Some(transcript) = &agy.transcript
+            && !transcript.is_absolute()
+        {
+            return Err(format!(
+                "the Antigravity transcript {} is not absolute",
+                transcript.display()
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The agent a draft runs on (see [`Meta::backend`]).
@@ -141,6 +166,7 @@ impl Meta {
 pub enum Backend {
     Pi(PiSession),
     Claude(ClaudeSession),
+    Agy(AgySession),
 }
 
 impl Backend {
@@ -202,6 +228,30 @@ pub struct ClaudeSession {
     pub selection_model: Option<String>,
 }
 
+/// A draft's Google Antigravity (`agy`) session, which always starts
+/// fresh from a summary hand-off. Stored under `backend` with no `pi_*`
+/// keys, as [`ClaudeSession`] is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgySession {
+    /// The ACP session agy created, which later processes load; none
+    /// before the first process started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// Draftmux's record of the conversation, in the draft's `session/`;
+    /// none until the first prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<PathBuf>,
+    /// The `model` configuration option the user chose for the draft; set
+    /// on every process. None keeps agy's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The `thought_level` configuration option the user chose; set on
+    /// every process, as agy doesn't keep it. None keeps agy's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_level: Option<String>,
+}
+
 /// Where a draft's Claude Code session forked its source (see
 /// [`ClaudeSession::fork`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,6 +270,7 @@ pub struct ClaudeFork {
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum BackendFile {
     Claude(ClaudeSession),
+    Agy(AgySession),
 }
 
 /// `meta.json` as stored. The `pi_*` and `backend` keys read as present even
@@ -293,6 +344,10 @@ impl TryFrom<MetaFile> for Meta {
             (Some(BackendFile::Claude(_)), _, _) => {
                 return Err("a Claude draft has pi_session_file or pi_agent_dir".into());
             }
+            (Some(BackendFile::Agy(agy)), None, None) => Backend::Agy(agy),
+            (Some(BackendFile::Agy(_)), _, _) => {
+                return Err("an Antigravity draft has pi_session_file or pi_agent_dir".into());
+            }
         };
         let meta = Meta {
             target: file.target,
@@ -321,6 +376,7 @@ impl From<Meta> for MetaFile {
         let (backend, pi_session_file, pi_agent_dir) = match meta.backend {
             Backend::Pi(pi) => (None, Some(pi.session_file), Some(pi.agent_dir)),
             Backend::Claude(claude) => (Some(BackendFile::Claude(claude)), None, None),
+            Backend::Agy(agy) => (Some(BackendFile::Agy(agy)), None, None),
         };
         MetaFile {
             target: meta.target,
@@ -855,6 +911,62 @@ mod tests {
         settings: DraftSettings,
         created_at: DateTime<Utc>,
         updated_at: DateTime<Utc>,
+    }
+
+    // Its fixture holds Unix absolute paths.
+    #[cfg(unix)]
+    #[test]
+    fn agy_session_round_trips_and_rejects_what_doesnt_belong() {
+        let mut value = claude_value();
+        value["backend"] = serde_json::json!({
+            "kind": "agy",
+            "session_id": "81273a03-a065-41fd-856a-6ab6908785e1",
+            "transcript": "/Users/me/drafts/x/session/conversation.jsonl",
+            "model": "gemini-4-neon",
+            "thought_level": "high"
+        });
+        let meta = parse(value.clone()).unwrap();
+        let Backend::Agy(agy) = &meta.backend else {
+            panic!("not agy: {:?}", meta.backend);
+        };
+        assert_eq!(agy.model.as_deref(), Some("gemini-4-neon"));
+        assert!(meta.chat_started());
+        assert!(meta.pi().is_none());
+        assert_eq!(serde_json::to_value(&meta).unwrap(), value);
+
+        // Before its first process.
+        let fresh = serde_json::json!({"kind": "agy"});
+        let mut empty = value.clone();
+        empty["backend"] = fresh.clone();
+        let meta = parse(empty).unwrap();
+        assert_eq!(meta.backend, Backend::Agy(AgySession::default()));
+        assert!(!meta.chat_started());
+        assert_eq!(serde_json::to_value(&meta).unwrap()["backend"], fresh);
+
+        type Edit = fn(&mut serde_json::Value);
+        let cases: &[(&str, Edit)] = &[
+            ("unknown field", |v| v["backend"]["fork"] = "x".into()),
+            ("pi profile", |v| v["pi_agent_dir"] = "/p".into()),
+            ("relative transcript", |v| {
+                v["backend"]["transcript"] = "conversation.jsonl".into()
+            }),
+            ("empty session id", |v| {
+                v["backend"]["session_id"] = "".into()
+            }),
+            ("pi selection model", |v| {
+                v["settings"]["selection_model"] = serde_json::json!({
+                    "provider": "google", "model_id": "gemini", "thinking": "low"
+                });
+            }),
+        ];
+        for (name, edit) in cases {
+            let mut value = value.clone();
+            edit(&mut value);
+            assert!(parse(value).is_err(), "{name} accepted");
+        }
+        // Older builds fail to read it rather than run it on pi.
+        let old = serde_json::to_string(&parse(value).unwrap()).unwrap();
+        assert!(serde_json::from_str::<PiOnlyMeta>(&old).is_err());
     }
 
     #[test]

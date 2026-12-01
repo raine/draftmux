@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use draftmux_pi_profiles::{AddedProfiles, Profile, detect};
-use draftmux_settings::{Handoff, tilde_path};
+use draftmux_settings::{DraftBackend, Handoff, tilde_path};
 
 /// The instructions the agent follows, printed by `draftmux skill`.
 const BODY: &str = include_str!("skill.md");
@@ -41,31 +41,43 @@ enum Command {
 pub fn main(args: Args) -> Result<u8> {
     match args.command {
         None => {
-            let handoff = handoff_here();
-            crate::write_output(&mut io::stdout().lock(), body(handoff).as_bytes()).map(|()| 0)
+            let (handoff, backend) = handoff_here();
+            crate::write_output(&mut io::stdout().lock(), body(handoff, backend).as_bytes())
+                .map(|()| 0)
         }
         Some(Command::Install) => install_main(),
     }
 }
 
-/// The hand-off Draftmux's settings give the current directory, which is
-/// the handing-off session's: the agent runs `draftmux skill` from it.
-fn handoff_here() -> Handoff {
+/// The hand-off and backend Draftmux's settings give the current
+/// directory, which is the handing-off session's: the agent runs `draftmux
+/// skill` from it.
+fn handoff_here() -> (Handoff, DraftBackend) {
     let settings = crate::open::load_settings();
     match (std::env::current_dir(), std::env::home_dir()) {
-        (Ok(cwd), Some(home)) => settings.resolve(&cwd, &home).handoff.value,
-        _ => Handoff::FullHistory,
+        (Ok(cwd), Some(home)) => {
+            let resolved = settings.resolve(&cwd, &home);
+            (resolved.handoff.value, resolved.backend.value)
+        }
+        _ => (Handoff::FullHistory, DraftBackend::SameAsSource),
     }
 }
 
 /// The instructions, saying which hand-off `handoff` makes the default.
-fn body(handoff: Handoff) -> String {
-    let default = match handoff {
-        Handoff::FullHistory => {
+/// Drafts on Antigravity (`backend`) always start from a summary.
+fn body(handoff: Handoff, backend: DraftBackend) -> String {
+    let default = match (handoff, backend) {
+        (_, DraftBackend::Agy) => {
+            "Draftmux's settings run drafts from this directory on Google Antigravity, which \
+             starts from a summary: always follow \"Summary hand-off\" below. To hand off the \
+             full conversation instead, the draft must run on another agent: pass `--backend \
+             pi`, or `--backend claude` from Claude Code."
+        }
+        (Handoff::FullHistory, _) => {
             "Draftmux's agent continues this conversation with its full history. When the \
              user asks to hand off a summary instead, follow \"Summary hand-off\" below."
         }
-        Handoff::Summary => {
+        (Handoff::Summary, _) => {
             "Draftmux's settings hand off drafts from this directory with a summary: follow \
              \"Summary hand-off\" below. Leave out `--summary` only when the user asks to \
              hand off the full conversation."
@@ -313,10 +325,11 @@ mod tests {
 
     #[test]
     fn the_setting_picks_the_default_hand_off() {
-        use draftmux_settings::Handoff;
-        let full = super::body(Handoff::FullHistory);
-        let summary = super::body(Handoff::Summary);
-        for body in [&full, &summary] {
+        use draftmux_settings::{DraftBackend, Handoff};
+        let full = super::body(Handoff::FullHistory, DraftBackend::SameAsSource);
+        let summary = super::body(Handoff::Summary, DraftBackend::Pi);
+        let agy = super::body(Handoff::FullHistory, DraftBackend::Agy);
+        for body in [&full, &summary, &agy] {
             assert!(!body.contains(super::HANDOFF));
             assert!(body.contains("--summary <<'DRAFTMUX_SUMMARY'"));
             assert!(body.contains("wordings the user rejected"));
@@ -324,6 +337,8 @@ mod tests {
         assert!(full.contains("continues this conversation with its full history"));
         assert!(summary.contains("hand off drafts from this directory with a summary"));
         assert!(!full.contains("from this directory with a summary"));
+        assert!(agy.contains("always follow \"Summary hand-off\""));
+        assert!(full.contains("--backend agy"));
     }
 
     use super::*;

@@ -148,6 +148,7 @@ fn backend_label(backend: DraftBackend) -> SharedString {
     match backend {
         DraftBackend::Pi => "pi".into(),
         DraftBackend::SameAsSource => "Same as source".into(),
+        DraftBackend::Agy => "Antigravity".into(),
     }
 }
 
@@ -583,7 +584,11 @@ impl SettingsWindow {
                     true => own.backend,
                     false => Some(resolved.backend.value),
                 };
-                for backend in [DraftBackend::SameAsSource, DraftBackend::Pi] {
+                for backend in [
+                    DraftBackend::SameAsSource,
+                    DraftBackend::Pi,
+                    DraftBackend::Agy,
+                ] {
                     items.push(item(
                         backend_label(backend),
                         current == Some(backend),

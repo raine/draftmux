@@ -9,7 +9,8 @@
 //! session is forked from a pi source or converted from a Claude Code
 //! transcript. On Claude Code, a Claude Code transcript is continued as a
 //! native Claude Code session, forked from a snapshot of it taken into the
-//! draft's session directory.
+//! draft's session directory. On Antigravity (`agy`), the draft starts a
+//! fresh session from the summary the handing-off agent writes.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -23,8 +24,8 @@ use draftmux_claude_rpc::Snapshot;
 use draftmux_pi_rpc::{ForkSpec, ModelOverride};
 use draftmux_settings::{DraftBackend, Settings};
 use draftmux_storage::{
-    Backend, ClaudeFork, ClaudeSession, Draft, LinkedFile, NewDraft, PiSession, Source, SourceKind,
-    Store, Target,
+    AgySession, Backend, ClaudeFork, ClaudeSession, Draft, LinkedFile, NewDraft, PiSession, Source,
+    SourceKind, Store, Target,
 };
 
 use crate::{ipc, resources, source};
@@ -40,7 +41,8 @@ pub struct Args {
     session_file: PathBuf,
     /// Agent the draft runs on. `claude` continues a Claude Code transcript
     /// as a native Claude Code session; a pi session can only continue on
-    /// pi. Defaults to the backend Draftmux's settings give the session's
+    /// pi. `agy` starts a fresh Google Antigravity session from the summary
+    /// and needs `--summary`. Defaults to the backend Draftmux's settings give the session's
     /// directory, else pi.
     #[arg(long, value_enum)]
     backend: Option<BackendArg>,
@@ -77,6 +79,7 @@ pub struct Args {
 enum BackendArg {
     Pi,
     Claude,
+    Agy,
 }
 
 /// Parses `--target`, offering every target's name and accepting its
@@ -111,7 +114,14 @@ pub fn main(args: Args) -> Result<u8> {
             .context("reading the summary from stdin")?;
         args.summary_text = Some(text);
     }
-    let draft = create(&args, &Store::open_default()?, &pi, &claude, &settings)?;
+    let draft = create(
+        &args,
+        &Store::open_default()?,
+        &pi,
+        &claude,
+        &agy_available,
+        &settings,
+    )?;
     // Printed before focusing: the draft exists and `show` can read it even
     // if the app can't be reached.
     println!("{}", draft.id);
@@ -139,6 +149,14 @@ pub(crate) fn claude_available() -> Result<(), String> {
     let env = shell_env::ShellEnv::capture();
     let program = env.claude().map_err(|err| err.to_string())?;
     crate::chat::claude_version(program, env.vars()).map(drop)
+}
+
+/// Fails, with a message for the user, unless the app can run Antigravity's
+/// `agy`. The app runs it with the login shell's environment, so it is
+/// checked with that.
+pub(crate) fn agy_available() -> Result<(), String> {
+    let env = shell_env::ShellEnv::capture();
+    crate::chat::agy_program(&env).map(drop)
 }
 
 /// Draftmux's settings, or the defaults with a warning when they can't be
@@ -182,8 +200,8 @@ pub(crate) fn is_repository_markdown(file: &Path) -> bool {
         .is_ok_and(|status| status.code() == Some(1))
 }
 
-/// `pi` builds the base pi command; `claude` fails, with a message for the
-/// user, unless the app can run Claude Code. `settings` are resolved for the
+/// `pi` builds the base pi command; `claude` and `agy` fail, with a message
+/// for the user, unless the app can run Claude Code or Antigravity. `settings` are resolved for the
 /// source session's directory and kept in the draft. Unless they set a
 /// drafting model, a pi source continues on its own model, a Claude Code
 /// source converted to pi on the profile's default and one on Claude Code on
@@ -193,6 +211,7 @@ fn create(
     store: &Store,
     pi: &dyn Fn() -> Command,
     claude: &dyn Fn() -> Result<(), String>,
+    agy: &dyn Fn() -> Result<(), String>,
     settings: &Settings,
 ) -> Result<Draft> {
     // `show --source` matches this path exactly and normalizes its argument
@@ -202,6 +221,10 @@ fn create(
     let info = source::inspect(&path)?;
     let home = std::env::home_dir().context("no home directory")?;
     let resolved = settings.resolve(&info.cwd, &home);
+    let on_agy = match args.backend {
+        Some(backend) => backend == BackendArg::Agy,
+        None => resolved.backend.value == DraftBackend::Agy,
+    };
     let on_claude = match args.backend {
         Some(backend) => backend == BackendArg::Claude,
         None => resolved.backend.value == DraftBackend::SameAsSource,
@@ -243,6 +266,47 @@ fn create(
         }
         (None, _) => resolved.target.value,
     };
+    if on_agy {
+        let Some(summary) = summary else {
+            bail!(
+                "Antigravity drafts start fresh from a summary of the session; pass --summary \
+                 with the summary on stdin"
+            );
+        };
+        if !info.cwd.is_dir() {
+            bail!(
+                "{} was started in {}, which no longer exists",
+                path.display(),
+                info.cwd.display()
+            );
+        }
+        agy().map_err(|err| {
+            anyhow!(
+                "can't start an Antigravity session for {}: {err}\n\
+                 draftmux: add --backend pi to start it on pi instead",
+                path.display()
+            )
+        })?;
+        let mut settings = resolved.draft_settings();
+        // Pi's; selection actions run on the draft's agy model.
+        settings.selection_model = None;
+        let new = NewDraft {
+            target,
+            title: String::new(),
+            source: Some(Source {
+                kind: info.kind,
+                path: path.clone(),
+            }),
+            cwd: info.cwd,
+            backend: Backend::Agy(AgySession::default()),
+            note: args.note.clone(),
+            summary: Some(summary),
+            settings,
+            text,
+            file,
+        };
+        return store.create_with_session(new, |draft| Ok(draft.meta.backend.clone()));
+    }
     if on_claude {
         let mut settings = resolved.draft_settings();
         // Pi's; the Claude session keeps its own.
@@ -563,6 +627,14 @@ cat > /dev/null
         panic!("Claude Code isn't needed")
     }
 
+    fn no_agy() -> Result<(), String> {
+        Err("agy wasn't found".into())
+    }
+
+    fn agy_ok() -> Result<(), String> {
+        Ok(())
+    }
+
     fn claude_ok() -> Result<(), String> {
         Ok(())
     }
@@ -602,6 +674,7 @@ cat > /dev/null
             &store,
             &fake_pi(&args_file),
             &no_claude,
+            &no_agy,
             &Settings::default(),
         )
         .unwrap();
@@ -656,6 +729,7 @@ cat > /dev/null
             &store,
             &pi,
             &no_claude,
+            &no_agy,
             &Settings::default(),
         )
         .unwrap_err();
@@ -677,6 +751,7 @@ cat > /dev/null
             &store,
             &no_pi,
             &no_claude,
+            &no_agy,
             &Settings::default(),
         )
         .unwrap_err();
@@ -697,6 +772,7 @@ cat > /dev/null
             &store,
             &no_pi,
             &no_claude,
+            &no_agy,
             &Settings::default(),
         )
         .unwrap_err();
@@ -717,6 +793,7 @@ cat > /dev/null
                 &store,
                 &no_pi,
                 &no_claude,
+                &no_agy,
                 &Settings::default()
             )
             .is_err()
@@ -796,7 +873,15 @@ cat > /dev/null
             "--backend",
             "pi",
         ]);
-        let draft = create(&args, &store, &no_pi, &no_claude, &Settings::default()).unwrap();
+        let draft = create(
+            &args,
+            &store,
+            &no_pi,
+            &no_claude,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap();
         (store, draft)
     }
 
@@ -858,7 +943,15 @@ cat > /dev/null
             "--backend",
             "pi",
         ]);
-        let draft = create(&args, &store, &no_pi, &no_claude, &Settings::default()).unwrap();
+        let draft = create(
+            &args,
+            &store,
+            &no_pi,
+            &no_claude,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap();
 
         assert_eq!(store.read_text(&draft.id).unwrap(), text);
         let meta = store.load(&draft.id).unwrap().meta;
@@ -908,6 +1001,7 @@ cat > /dev/null
                 &store,
                 &no_pi,
                 &no_claude,
+                &no_agy,
                 &Settings::default(),
             )
             .unwrap();
@@ -932,7 +1026,15 @@ cat > /dev/null
             "--draft-file",
             missing.to_str().unwrap(),
         ]);
-        let err = create(&args, &store, &no_pi, &no_claude, &Settings::default()).unwrap_err();
+        let err = create(
+            &args,
+            &store,
+            &no_pi,
+            &no_claude,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap_err();
         assert!(format!("{err:#}").contains("missing.md"), "{err:#}");
         assert!(store.scan().unwrap().drafts.is_empty());
     }
@@ -1006,7 +1108,7 @@ cat > /dev/null
         );
 
         let args = parse(&[transcript.to_str().unwrap(), "--backend", "claude"]);
-        let draft = create(&args, &store, &no_pi, &claude_ok, &settings).unwrap();
+        let draft = create(&args, &store, &no_pi, &claude_ok, &no_agy, &settings).unwrap();
 
         let meta = store.load(&draft.id).unwrap().meta;
         assert!(meta.pi().is_none());
@@ -1046,7 +1148,15 @@ cat > /dev/null
         let store = Store::new(tmp.path().join("drafts"));
 
         let args = parse(&[session.to_str().unwrap(), "--backend", "claude"]);
-        let err = create(&args, &store, &no_pi, &no_claude, &Settings::default()).unwrap_err();
+        let err = create(
+            &args,
+            &store,
+            &no_pi,
+            &no_claude,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("is a pi session"), "{err}");
 
         let transcript = native_transcript(&tmp.path().join("config"), &cwd);
@@ -1059,7 +1169,15 @@ cat > /dev/null
             "--pi-agent-dir",
             profile,
         ]);
-        let draft = create(&args, &store, &no_pi, &claude_ok, &Settings::default()).unwrap();
+        let draft = create(
+            &args,
+            &store,
+            &no_pi,
+            &claude_ok,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap();
         let meta = store.load(&draft.id).unwrap().meta;
         assert!(meta.pi().is_none());
         assert!(matches!(meta.backend, Backend::Claude(_)));
@@ -1104,7 +1222,7 @@ cat > /dev/null
         // The setting continues a Claude Code source on Claude Code, on the
         // Claude drafting model; pi's drafting model doesn't apply.
         let args = parse(&[transcript.to_str().unwrap()]);
-        let draft = create(&args, &store, &no_pi, &claude_ok, &settings).unwrap();
+        let draft = create(&args, &store, &no_pi, &claude_ok, &no_agy, &settings).unwrap();
         let Backend::Claude(session) = &store.load(&draft.id).unwrap().meta.backend else {
             panic!("not Claude: {:?}", draft.meta.backend);
         };
@@ -1119,7 +1237,7 @@ cat > /dev/null
             "--pi-agent-dir",
             tmp.path().to_str().unwrap(),
         ]);
-        let draft = create(&args, &store, &no_pi, &no_claude, &settings).unwrap();
+        let draft = create(&args, &store, &no_pi, &no_claude, &no_agy, &settings).unwrap();
         let file = draft.meta.pi().unwrap().session_file.clone().unwrap();
         let entries = session_entries(&file);
         assert_eq!(entries[entries.len() - 2]["modelId"], "claude-opus-5-5");
@@ -1130,13 +1248,29 @@ cat > /dev/null
         let session = pi_session(&tmp.path().join("agent"), &cwd);
         let args_file = tmp.path().join("args");
         let args = parse(&[session.to_str().unwrap()]);
-        let draft = create(&args, &store, &fake_pi(&args_file), &no_claude, &settings).unwrap();
+        let draft = create(
+            &args,
+            &store,
+            &fake_pi(&args_file),
+            &no_claude,
+            &no_agy,
+            &settings,
+        )
+        .unwrap();
         assert!(draft.meta.pi().is_some());
 
         // Without the setting, `--backend claude` continues on Claude Code
         // on the session's model.
         let args = parse(&[transcript.to_str().unwrap(), "--backend", "claude"]);
-        let draft = create(&args, &store, &no_pi, &claude_ok, &Settings::default()).unwrap();
+        let draft = create(
+            &args,
+            &store,
+            &no_pi,
+            &claude_ok,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap();
         let Backend::Claude(session) = &draft.meta.backend else {
             panic!("not Claude: {:?}", draft.meta.backend);
         };
@@ -1164,7 +1298,15 @@ cat > /dev/null
             "release notes",
         ]);
         let args = with_summary(args, "\nThe reviewer is Odile.\n");
-        let draft = create(&args, &store, &no_pi, &no_claude, &Settings::default()).unwrap();
+        let draft = create(
+            &args,
+            &store,
+            &no_pi,
+            &no_claude,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap();
 
         let meta = store.load(&draft.id).unwrap().meta;
         assert_eq!(meta.summary.as_deref(), Some("The reviewer is Odile."));
@@ -1198,7 +1340,15 @@ cat > /dev/null
             "--summary",
         ]);
         let args = with_summary(args, "The reviewer is Odile.");
-        let draft = create(&args, &store, &no_pi, &claude_ok, &Settings::default()).unwrap();
+        let draft = create(
+            &args,
+            &store,
+            &no_pi,
+            &claude_ok,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap();
 
         let meta = store.load(&draft.id).unwrap().meta;
         assert_eq!(meta.summary.as_deref(), Some("The reviewer is Odile."));
@@ -1212,6 +1362,70 @@ cat > /dev/null
     }
 
     #[test]
+    fn a_summary_starts_a_fresh_agy_session_from_pi_or_claude() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let pi_source = pi_session(&tmp.path().join("agent"), &cwd);
+        let claude_source = native_transcript(&tmp.path().join("claude"), &cwd);
+        let store = Store::new(tmp.path().join("drafts"));
+        let mut settings = Settings::default();
+        settings.defaults.backend = Some(DraftBackend::Agy);
+
+        for (source, args) in [
+            (&pi_source, vec!["--backend", "agy", "--summary"]),
+            // The setting picks agy too.
+            (&claude_source, vec!["--summary"]),
+        ] {
+            let mut argv = vec![source.to_str().unwrap()];
+            argv.extend(args);
+            let args = with_summary(parse(&argv), "The reviewer is Odile.");
+            let draft = create(&args, &store, &no_pi, &no_claude, &agy_ok, &settings).unwrap();
+            let meta = store.load(&draft.id).unwrap().meta;
+            assert_eq!(meta.backend, Backend::Agy(AgySession::default()));
+            assert_eq!(meta.summary.as_deref(), Some("The reviewer is Odile."));
+            assert_eq!(meta.source.as_ref().unwrap().path, *source);
+            assert_eq!(meta.settings.selection_model, None);
+        }
+    }
+
+    #[test]
+    fn agy_needs_a_summary_and_agy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let session = pi_session(&tmp.path().join("agent"), &cwd);
+        let store = Store::new(tmp.path().join("drafts"));
+
+        let args = parse(&[session.to_str().unwrap(), "--backend", "agy"]);
+        let err = create(
+            &args,
+            &store,
+            &no_pi,
+            &no_claude,
+            &agy_ok,
+            &Settings::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("--summary"), "{err}");
+        let args = with_summary(
+            parse(&[session.to_str().unwrap(), "--backend", "agy", "--summary"]),
+            "Summary.",
+        );
+        let err = create(
+            &args,
+            &store,
+            &no_pi,
+            &no_claude,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("agy wasn't found"), "{err:#}");
+        assert!(store.scan().unwrap().drafts.is_empty());
+    }
+
+    #[test]
     fn an_empty_summary_creates_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let cwd = tmp.path().join("repo");
@@ -1220,7 +1434,15 @@ cat > /dev/null
         let store = Store::new(tmp.path().join("drafts"));
 
         let args = with_summary(parse(&[session.to_str().unwrap(), "--summary"]), " \n");
-        let err = create(&args, &store, &no_pi, &no_claude, &Settings::default()).unwrap_err();
+        let err = create(
+            &args,
+            &store,
+            &no_pi,
+            &no_claude,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("no summary"), "{err}");
         assert!(store.scan().unwrap().drafts.is_empty());
     }
@@ -1240,7 +1462,7 @@ cat > /dev/null
             (&from_setting, claude_rule_on(tmp.path())),
             (&flagged, Settings::default()),
         ] {
-            let err = create(args, &store, &no_pi, &missing, &settings).unwrap_err();
+            let err = create(args, &store, &no_pi, &missing, &no_agy, &settings).unwrap_err();
             let err = format!("{err:#}");
             assert!(err.contains("can't continue"), "{err}");
             assert!(err.contains("wasn't found"), "{err}");
@@ -1258,7 +1480,15 @@ cat > /dev/null
         let store = Store::new(tmp.path().join("drafts"));
         let gone = native_transcript(&tmp.path().join("config"), &tmp.path().join("deleted"));
         let args = parse(&[gone.to_str().unwrap(), "--backend", "claude"]);
-        let err = create(&args, &store, &no_pi, &no_claude, &Settings::default()).unwrap_err();
+        let err = create(
+            &args,
+            &store,
+            &no_pi,
+            &no_claude,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("no longer exists"), "{err}");
 
         // Recognized as Claude Code, but without a complete message.
@@ -1273,7 +1503,15 @@ cat > /dev/null
         .to_string();
         fs::write(&cut, line).unwrap();
         let args = parse(&[cut.to_str().unwrap(), "--backend", "claude"]);
-        let err = create(&args, &store, &no_pi, &claude_ok, &Settings::default()).unwrap_err();
+        let err = create(
+            &args,
+            &store,
+            &no_pi,
+            &claude_ok,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap_err();
         assert!(format!("{err:#}").contains("copying"), "{err:#}");
         assert!(store.scan().unwrap().drafts.is_empty());
         assert_eq!(fs::read_dir(tmp.path().join("drafts")).unwrap().count(), 0);
@@ -1322,7 +1560,17 @@ cat > /dev/null
             "--pi-agent-dir",
             tmp.path().to_str().unwrap(),
         ]);
-        assert!(create(&args, &store, &no_pi, &no_claude, &Settings::default()).is_err());
+        assert!(
+            create(
+                &args,
+                &store,
+                &no_pi,
+                &no_claude,
+                &no_agy,
+                &Settings::default()
+            )
+            .is_err()
+        );
         assert!(store.scan().unwrap().drafts.is_empty());
     }
 
@@ -1363,6 +1611,7 @@ cat > /dev/null
             &store,
             &no_pi,
             &no_claude,
+            &no_agy,
             &settings,
         )
         .unwrap();
@@ -1390,7 +1639,7 @@ cat > /dev/null
             "--target",
             "github",
         ]);
-        let other = create(&flagged, &store, &no_pi, &no_claude, &settings)
+        let other = create(&flagged, &store, &no_pi, &no_claude, &no_agy, &settings)
             .unwrap()
             .meta;
         assert_eq!(other.pi().unwrap().agent_dir, tmp.path());
@@ -1403,6 +1652,7 @@ cat > /dev/null
             &store,
             &no_pi,
             &no_claude,
+            &no_agy,
             &settings,
         );
         assert_eq!(store.load(&draft.id).unwrap().meta, meta);
@@ -1433,6 +1683,7 @@ cat > /dev/null
             &store,
             &pi,
             &no_claude,
+            &no_agy,
             &settings,
         )
         .unwrap();
@@ -1554,7 +1805,15 @@ cat > /dev/null
             model_id: "claude-opus-5-5".into(),
             thinking: ThinkingLevel::High,
         };
-        let draft = create(&args, &store, &no_pi, &no_claude, &drafting_on(model)).unwrap();
+        let draft = create(
+            &args,
+            &store,
+            &no_pi,
+            &no_claude,
+            &no_agy,
+            &drafting_on(model),
+        )
+        .unwrap();
 
         let entries = session_entries(&draft.meta.pi().unwrap().session_file.clone().unwrap());
         let tail = &entries[entries.len() - 2..];
@@ -1666,7 +1925,15 @@ cat > /dev/null
         ]);
 
         let started = Instant::now();
-        let draft = create(&args, &store, &pi, &no_claude, &Settings::default()).unwrap();
+        let draft = create(
+            &args,
+            &store,
+            &pi,
+            &no_claude,
+            &no_agy,
+            &Settings::default(),
+        )
+        .unwrap();
         eprintln!("fork took {} ms", started.elapsed().as_millis());
         assert_eq!(fs::read_to_string(&source).unwrap(), original + "\n");
         let file = draft.meta.pi().unwrap().session_file.clone().unwrap();
@@ -1700,7 +1967,7 @@ cat > /dev/null
             model_id: default.id.clone(),
             thinking,
         };
-        let draft = create(&args, &store, &pi, &no_claude, &drafting_on(model)).unwrap();
+        let draft = create(&args, &store, &pi, &no_claude, &no_agy, &drafting_on(model)).unwrap();
         let file = draft.meta.pi().unwrap().session_file.clone().unwrap();
         let (state, _) = real_pi_state(&env, &profile, &file, &cwd);
         let model = state.model.unwrap();

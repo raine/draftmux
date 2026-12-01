@@ -1229,7 +1229,13 @@ impl Chat {
 
     fn header(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.session().map_or(AgentKind::Pi, |session| session.kind);
-        let claude = kind == AgentKind::Claude;
+        // The starburst's thin rays need a little more room than the pi
+        // mark's solid blocks to look the same size.
+        let icon = match kind {
+            AgentKind::Claude => Some((CLAUDE_CODE_ICON, 14.)),
+            AgentKind::Pi => Some((PI_ICON, 12.)),
+            AgentKind::Agy => None,
+        };
         let id = self.current.as_deref();
         let switch = id.and_then(|id| self.host.switch_offer(id, cx));
         let busy = self.busy();
@@ -1251,17 +1257,15 @@ impl Chat {
                     .flex()
                     .items_center()
                     .gap(px(7.))
-                    .child(
-                        svg()
-                            .path(if claude { CLAUDE_CODE_ICON } else { PI_ICON })
-                            // The starburst's thin rays need a little more
-                            // room than the pi mark's solid blocks to look
-                            // the same size.
-                            .when(claude, |icon| icon.size(px(14.)))
-                            .when(!claude, |icon| icon.size(px(12.)))
-                            .flex_none()
-                            .text_color(palette.muted),
-                    )
+                    .when_some(icon, |agent, (path, size)| {
+                        agent.child(
+                            svg()
+                                .path(path)
+                                .size(px(size))
+                                .flex_none()
+                                .text_color(palette.muted),
+                        )
+                    })
                     .child(
                         div()
                             .text_size(px(12.))

@@ -26,6 +26,8 @@ use crate::chat_model;
 pub enum AgentKind {
     Claude,
     Pi,
+    /// Google Antigravity's `agy`.
+    Agy,
 }
 
 impl AgentKind {
@@ -35,6 +37,7 @@ impl AgentKind {
         match self {
             AgentKind::Claude => "Claude",
             AgentKind::Pi => "pi",
+            AgentKind::Agy => "Antigravity",
         }
     }
 
@@ -43,6 +46,7 @@ impl AgentKind {
         match self {
             AgentKind::Claude => "Claude Code",
             AgentKind::Pi => "Pi",
+            AgentKind::Agy => "Antigravity",
         }
     }
 }

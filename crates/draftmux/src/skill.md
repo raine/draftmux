@@ -55,9 +55,11 @@ draftmux open "$@" --target github --note 'PR description for the retry change'
   lists, `plain` for plain text. Leave it out when the user hasn't said where
   the message goes; Draftmux then uses its default for the directory.
 - `--backend`: leave it out unless the user names the agent the draft should
-  run on, then pass `--backend claude` or `--backend pi`. Also pass
-  `--backend pi` when `open` reports that Claude Code can't be used and the
-  user still wants the draft.
+  run on, then pass `--backend claude`, `--backend pi` or `--backend agy`
+  (Google Antigravity). An Antigravity draft always starts from a summary:
+  with `--backend agy`, follow "Summary hand-off" below. Also pass
+  `--backend pi` when `open` reports that Claude Code or Antigravity can't be
+  used and the user still wants the draft.
 - `--note`: a short phrase naming the message, such as `'reply to Maya about
   the flaky CI job'`. Draftmux's agent already has this conversation's
   context, so don't restate or outline it. Single-quote it; write `'` as

@@ -1,5 +1,6 @@
 //! Complete-option previews from the agent's one-shot JSON event stream:
-//! pi's events, or Claude Code's stream-json frames.
+//! pi's events, Claude Code's stream-json frames, or an ACP agent's
+//! session updates.
 
 use std::time::Instant;
 
@@ -13,6 +14,7 @@ pub(crate) enum Agent {
     #[default]
     Pi,
     Claude,
+    Agy,
 }
 
 impl Agent {
@@ -21,6 +23,7 @@ impl Agent {
         match backend {
             draftmux_storage::Backend::Pi(_) => Agent::Pi,
             draftmux_storage::Backend::Claude(_) => Agent::Claude,
+            draftmux_storage::Backend::Agy(_) => Agent::Agy,
         }
     }
 
@@ -29,6 +32,7 @@ impl Agent {
         match self {
             Agent::Pi => "pi",
             Agent::Claude => "Claude Code",
+            Agent::Agy => "Antigravity",
         }
     }
 }
@@ -63,6 +67,8 @@ pub(super) struct Stream {
     usage: Option<Usage>,
     /// Thinking blocks started, over every reply.
     thought: usize,
+    /// An ACP agent's last update was a thought chunk.
+    thinking: bool,
 }
 
 /// The tokens a reply took, as the agent reported them. Input that was
@@ -116,6 +122,7 @@ impl Stream {
                 match self.agent {
                     Agent::Pi => self.event(event, preview)?,
                     Agent::Claude => self.claude_event(&event, preview)?,
+                    Agent::Agy => self.acp_update(&event, preview)?,
                 }
             }
         }
@@ -217,6 +224,62 @@ impl Stream {
             Reply::TextBlock | Reply::Other => {}
         }
         Ok(())
+    }
+
+    /// An ACP agent's `session/update`. A tool call starts the reply over:
+    /// the text before it was commentary.
+    pub fn acp_update(
+        &mut self,
+        update: &Value,
+        preview: &mut impl FnMut(Vec<String>),
+    ) -> Result<(), String> {
+        let kind = update["sessionUpdate"].as_str();
+        let thinking = kind == Some("agent_thought_chunk");
+        if thinking && !self.thinking {
+            self.thought += 1;
+        }
+        self.thinking = thinking;
+        match kind {
+            Some("agent_message_chunk") => {
+                if self.replied.is_none() {
+                    self.reset(preview);
+                }
+                if let Some(text) = update["content"]["text"].as_str() {
+                    self.text(text, preview)?;
+                }
+            }
+            Some("tool_call") => self.reset(preview),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// An ACP agent's answer to the prompt: how its turn ended.
+    pub fn acp_end(
+        &mut self,
+        reply: &draftmux_acp_rpc::Reply,
+        preview: &mut impl FnMut(Vec<String>),
+    ) {
+        let name = self.agent.name();
+        self.usage = Usage::read(
+            &reply.usage,
+            [
+                "inputTokens",
+                "cachedReadTokens",
+                "cachedWriteTokens",
+                "outputTokens",
+            ],
+        );
+        let result = match reply.stop_reason.as_deref() {
+            Some("end_turn") => self.parse(&self.text.clone()),
+            Some("max_tokens") => Err(format!("{name}'s selection reply was truncated")),
+            Some("cancelled") => Err(format!("{name}'s selection request was cancelled")),
+            Some("refusal") => Err(format!("{name} refused the selection request")),
+            _ => Err(format!("{name} couldn't finish the selection request")),
+        };
+        self.publish(result.as_ref().cloned().unwrap_or_default(), preview);
+        self.result = Some(result);
+        self.settled = true;
     }
 
     fn publish(&mut self, options: Vec<String>, preview: &mut impl FnMut(Vec<String>)) {

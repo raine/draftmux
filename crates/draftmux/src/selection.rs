@@ -14,8 +14,15 @@
 //! temporary directory as a new session that isn't saved, with no tools
 //! ([`draftmux_claude_rpc::Oneshot`]), and gets the prompt on stdin.
 //!
-//! Both agents load the session before reading stdin, so the agent can start
-//! ahead of the call ([`Warm`]) and wait for its prompt. A call takes it only
+//! Antigravity: each call runs in a new agy session of its own through ACP
+//! ([`draftmux_acp_rpc::Oneshot`]), on agy's own setup with the draft's
+//! model and thinking level and every tool call rejected. It knows the
+//! conversation only from the draft's hand-off summary, which the prompt
+//! carries. The session is deleted with `agy conversations clean` after the
+//! call.
+//!
+//! Every agent loads its session before it takes the prompt, so the agent can
+//! start ahead of the call ([`Warm`]) and wait for its prompt. A call takes it only
 //! if it would start the same way, from an unchanged conversation file.
 //!
 //! The temporary directory is deleted once the agent has exited, so nothing
@@ -65,8 +72,8 @@ pub struct SelectionConfig {
     pub model: Option<String>,
     /// pi's, sent with `model` only; pi restores the session's otherwise.
     pub thinking: Option<ThinkingLevel>,
-    /// Claude Code's `--effort`. Claude Code doesn't restore the session's
-    /// effort, so a call on the draft's model passes the draft's.
+    /// Claude Code's `--effort`, or agy's thought level. Neither restores
+    /// the session's, so a call on the draft's model passes the draft's.
     pub effort: Option<String>,
     /// How many options each action asks for.
     pub alternatives: usize,
@@ -93,6 +100,14 @@ impl SelectionConfig {
     /// model runs at its default effort, which the draft's may not fit.
     pub fn for_draft(meta: &Meta, alternatives: usize) -> Self {
         let settings = &meta.settings;
+        if let DraftBackend::Agy(agy) = &meta.backend {
+            return Self {
+                model: agy.model.clone(),
+                effort: agy.thought_level.clone(),
+                alternatives,
+                ..Self::default()
+            };
+        }
         if let DraftBackend::Claude(claude) = &meta.backend {
             return match &claude.selection_model {
                 Some(model) => Self {
@@ -165,6 +180,14 @@ pub enum Backend {
         env: Vec<(OsString, OsString)>,
         session: DraftSession,
     },
+    Agy {
+        /// The `agy` executable; its version is checked before the call.
+        program: PathBuf,
+        /// The login shell's environment.
+        env: Vec<(OsString, OsString)>,
+        /// The draft's hand-off summary, which the prompt carries.
+        summary: Option<String>,
+    },
 }
 
 /// What a call is about: the selection in the editor's current text.
@@ -221,9 +244,17 @@ pub struct Warm {
     key: String,
     agent: Agent,
     // Dropped before `temp`, so the agent has exited when it goes.
-    process: process::Spawned,
+    runner: Runner,
     temp: tempfile::TempDir,
     started: Instant,
+}
+
+/// The process a call runs in.
+enum Runner {
+    /// pi or Claude Code, which take the prompt on stdin.
+    Process(process::Spawned),
+    /// An ACP agent's session.
+    Acp(draftmux_acp_rpc::Oneshot),
 }
 
 impl Warm {
@@ -240,6 +271,17 @@ impl Warm {
             .tempdir_in(temp_parent)
             .map_err(|err| format!("Couldn't create a temporary session directory: {err}"))?;
         let (agent, command) = match backend {
+            Backend::Agy { program, env, .. } => {
+                crate::chat::check_agy(&program, &env)?;
+                let oneshot = agy_oneshot(program, env, cwd, config)?;
+                return Ok(Self {
+                    key,
+                    agent: Agent::Agy,
+                    runner: Runner::Acp(oneshot),
+                    temp,
+                    started: Instant::now(),
+                });
+            }
             Backend::Pi {
                 pi,
                 extension,
@@ -273,7 +315,7 @@ impl Warm {
         Ok(Self {
             key,
             agent,
-            process: process::Spawned::spawn(agent.name(), command, true)?,
+            runner: Runner::Process(process::Spawned::spawn(agent.name(), command, true)?),
             temp,
             started: Instant::now(),
         })
@@ -282,7 +324,76 @@ impl Warm {
     /// Whether it can take a call that would start with `key`: an agent
     /// that has exited, or that loaded an older conversation, can't.
     fn fits(&mut self, key: &str) -> bool {
-        self.key == key && !self.process.exited()
+        let exited = match &mut self.runner {
+            Runner::Process(process) => process.exited(),
+            Runner::Acp(oneshot) => oneshot.exited(),
+        };
+        self.key == key && !exited
+    }
+}
+
+/// A command for `program` with exactly `env`.
+fn env_command(program: &Path, env: &[(OsString, OsString)]) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+    command
+}
+
+/// agy's ACP server started for one call in `cwd`, on the draft's model and
+/// thinking level, in the mode that asks before edits and commands. Its
+/// session is deleted afterwards.
+fn agy_oneshot(
+    program: PathBuf,
+    env: Vec<(OsString, OsString)>,
+    cwd: &Path,
+    config: &SelectionConfig,
+) -> Result<draftmux_acp_rpc::Oneshot, String> {
+    use draftmux_acp_rpc::{Setting, agy};
+    let mut command = env_command(&program, &env);
+    command.args(agy::acp_args());
+    let flavor = agy::FLAVOR;
+    let mut settings = Vec::new();
+    if let Some((id, value)) = flavor.ask_mode {
+        settings.push(Setting {
+            id: id.into(),
+            value: value.into(),
+            required: true,
+        });
+    }
+    for (id, value) in [
+        (flavor.model_option, &config.model),
+        (flavor.thinking_option, &config.effort),
+    ] {
+        if let Some(value) = value {
+            settings.push(Setting {
+                id: id.into(),
+                value: value.clone(),
+                required: false,
+            });
+        }
+    }
+    draftmux_acp_rpc::Oneshot::start(draftmux_acp_rpc::OneshotSpec {
+        product: agy::PRODUCT.into(),
+        command,
+        cwd: cwd.to_path_buf(),
+        settings,
+        cleanup: Some(Box::new(move |id| {
+            let mut command = env_command(&program, &env);
+            agy::clean_args(&mut command, id);
+            command
+        })),
+    })
+}
+
+/// `prompt` with the draft's hand-off summary, which is all an agent in a
+/// session of its own knows of the conversation.
+fn with_summary(prompt: String, summary: Option<&str>) -> String {
+    match summary.map(str::trim).filter(|summary| !summary.is_empty()) {
+        Some(summary) => format!(
+            "{prompt}\n\nWhat the conversation the draft came from established, as its \
+             summary:\n\n{summary}"
+        ),
+        None => prompt,
     }
 }
 
@@ -340,6 +451,7 @@ fn key(backend: &Backend, cwd: &Path, config: &SelectionConfig) -> Result<String
             let oneshot = oneshot(program.clone(), cwd, env.clone(), session.clone(), config);
             (Agent::Claude, oneshot.conversation()?)
         }
+        Backend::Agy { .. } => (Agent::Agy, None),
     };
     let state = conversation.as_ref().map(|path| {
         let meta = std::fs::metadata(path).ok();
@@ -399,6 +511,10 @@ fn run_with_usage(
 ) -> Result<Vec<String>, String> {
     let prompt = prompt(request, config.alternatives)?;
     let key = key(&backend, &request.cwd, config)?;
+    let summary = match &backend {
+        Backend::Agy { summary, .. } => summary.clone(),
+        _ => None,
+    };
     let warm = warm.and_then(|mut warm| warm.fits(&key).then_some(warm));
     let reused = warm.as_ref().map(|warm| warm.started.elapsed());
     let warm = match warm {
@@ -407,13 +523,14 @@ fn run_with_usage(
     };
     let Warm {
         agent,
-        process,
+        runner,
         temp,
         ..
     } = warm;
     let input = match agent {
         Agent::Pi => prompt,
         Agent::Claude => Oneshot::input(&prompt),
+        Agent::Agy => with_summary(prompt, summary.as_deref()),
     };
     let with_whitespace = |options: Vec<String>| {
         options
@@ -424,9 +541,31 @@ fn run_with_usage(
     let mut stream = Stream::new(agent, request.format(config.alternatives));
     let sent = Instant::now();
     // The directory lives until the child has exited, including cancellation.
-    let output = process.finish(Some(input.as_str()), TIMEOUT, Some(cancel), |chunk| {
-        stream.feed(chunk, &mut |options| preview(with_whitespace(options)))
-    });
+    let output = match runner {
+        Runner::Process(process) => {
+            process.finish(Some(input.as_str()), TIMEOUT, Some(cancel), |chunk| {
+                stream.feed(chunk, &mut |options| preview(with_whitespace(options)))
+            })
+        }
+        Runner::Acp(oneshot) => {
+            let mut failed = None;
+            let reply = oneshot.run(&input, TIMEOUT, cancel, |update| {
+                if failed.is_none()
+                    && let Err(err) =
+                        stream.acp_update(update, &mut |options| preview(with_whitespace(options)))
+                {
+                    failed = Some(err);
+                }
+            });
+            match (reply, failed) {
+                (_, Some(err)) | (Err(err), None) => Err(err),
+                (Ok(reply), None) => {
+                    stream.acp_end(&reply, &mut |options| preview(with_whitespace(options)));
+                    Ok(())
+                }
+            }
+        }
+    };
     drop(temp);
     eprintln!(
         "{} draftmux: selection call on {} {} ({}); thinking blocks {}{}",
@@ -466,6 +605,7 @@ fn settings(agent: Agent, config: &SelectionConfig) -> String {
         (None, Some(thinking), _) => format!("thinking {}", thinking.as_str()),
         (None, None, Agent::Pi) => "thinking of the session".to_owned(),
         (None, None, Agent::Claude) => "default effort".to_owned(),
+        (None, None, Agent::Agy) => "default thinking".to_owned(),
     };
     format!("model {model}, {thinking}")
 }

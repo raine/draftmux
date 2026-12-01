@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- New: Draft on Google Antigravity's `agy` by setting Backend to Antigravity in
+  Settings or passing `--backend agy`. Antigravity drafts start from a summary
+  hand-off, edit only the draft, and support the model and thinking picker,
+  compaction and selection actions. See the README.
+
 ## v0.8.0 (2026-11-27)
 
 - New: Find text in a draft with `⌘F`. Matches are highlighted as you type; `↩`

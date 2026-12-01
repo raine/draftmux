@@ -801,8 +801,8 @@ impl SelectionPopover {
         }
     }
 
-    /// Whether a draft is focused that selection calls can fork: any
-    /// Claude draft, and a pi draft with a session.
+    /// Whether a draft is focused that selection calls can run on: any
+    /// Claude Code or Antigravity draft, and a pi draft with a session.
     fn available(&self, cx: &App) -> bool {
         !self.editor.read(cx).is_read_only()
             && self
@@ -810,7 +810,7 @@ impl SelectionPopover {
                 .as_ref()
                 .is_some_and(|draft| match &draft.meta.backend {
                     Backend::Pi(pi) => pi.session_file.is_some(),
-                    Backend::Claude(_) => true,
+                    Backend::Claude(_) | Backend::Agy(_) => true,
                 })
     }
 
@@ -1481,6 +1481,13 @@ impl SelectionPopover {
                 program: env.claude().map_err(|err| err.to_string())?.to_path_buf(),
                 env: env.vars().to_vec(),
                 session: crate::chat::draft_session(draft, claude),
+            },
+            Backend::Agy(_) => SelectionBackend::Agy {
+                program: env
+                    .find(draftmux_acp_rpc::agy::PROGRAM)
+                    .ok_or("Antigravity's agy wasn't found on your login shell's PATH.")?,
+                env: env.vars().to_vec(),
+                summary: meta.summary.clone(),
             },
         };
         Ok((backend, meta.cwd.clone(), config))

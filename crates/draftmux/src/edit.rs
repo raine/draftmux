@@ -25,6 +25,7 @@ pub fn main(file: &Path) -> Result<u8> {
     let env = Env {
         home: &home,
         claude: &open::claude_available,
+        agy: &open::agy_available,
         claude_config_dir: claude_config_dir.as_deref(),
     };
     let draft = find_or_create(&store, &open::load_settings(), file, &env)?;
@@ -49,6 +50,8 @@ pub struct Env<'a> {
     pub home: &'a Path,
     /// Fails unless the app can run Claude Code.
     pub claude: &'a dyn Fn() -> Result<(), String>,
+    /// Fails unless the app can run Antigravity's agy.
+    pub agy: &'a dyn Fn() -> Result<(), String>,
     /// The caller's `CLAUDE_CONFIG_DIR`.
     pub claude_config_dir: Option<&'a Path>,
 }
@@ -120,23 +123,26 @@ fn create(store: &Store, settings: &Settings, path: PathBuf, env: &Env) -> Resul
 pub enum AgentKind {
     Pi,
     Claude,
+    Agy,
 }
 
 /// The agent a new draft without a source session runs on: pi when the
-/// settings choose pi, else Claude Code when the app can run it, else pi.
+/// settings choose pi; Antigravity when they choose it and the app can run
+/// agy; else Claude Code when the app can run it; else pi.
 pub fn agent_kind(resolved: &Resolved, env: &Env) -> AgentKind {
-    if resolved.backend.value == DraftBackend::SameAsSource && (env.claude)().is_ok() {
-        AgentKind::Claude
-    } else {
-        AgentKind::Pi
+    match resolved.backend.value {
+        DraftBackend::Agy if (env.agy)().is_ok() => AgentKind::Agy,
+        DraftBackend::Agy | DraftBackend::Pi => AgentKind::Pi,
+        DraftBackend::SameAsSource if (env.claude)().is_ok() => AgentKind::Claude,
+        DraftBackend::SameAsSource => AgentKind::Pi,
     }
 }
 
 /// The draft settings to keep with a new session on `kind`.
 pub fn session_settings(kind: AgentKind, resolved: &Resolved) -> DraftSettings {
     let mut settings = resolved.draft_settings();
-    if kind == AgentKind::Claude {
-        // Pi's; the Claude session keeps its own.
+    if kind != AgentKind::Pi {
+        // Pi's; the other agents keep their own.
         settings.selection_model = None;
     }
     settings
@@ -155,6 +161,7 @@ pub fn empty_session(
     claude_config_dir: Option<&Path>,
 ) -> Result<Backend> {
     match kind {
+        AgentKind::Agy => Ok(Backend::Agy(draftmux_storage::AgySession::default())),
         AgentKind::Claude => Ok(Backend::Claude(ClaudeSession {
             session_id: uuid::Uuid::new_v4(),
             transcript: None,
@@ -205,6 +212,7 @@ mod tests {
         Env {
             home,
             claude,
+            agy: &|| Err("no agy".into()),
             claude_config_dir: None,
         }
     }

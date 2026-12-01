@@ -1,6 +1,6 @@
 //! The chat column for drafts: [`draftmux_chat_ui::Chat`] on the selected
 //! draft's conversation with its agent, which is started from the draft's
-//! descriptor (pi or Claude Code). The chat reports to its owner through
+//! descriptor (pi, Claude Code or Antigravity). The chat reports to its owner through
 //! [`ChatEvent`]: the owner saves the draft before a prompt, reloads it
 //! after the agent writes it, and locks the editor while the agent runs.
 //!
@@ -25,6 +25,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use draftmux_acp_rpc::AcpDraftAgent;
 use draftmux_agent::quote::{self, Quote};
 use draftmux_agent::transcript::Item;
 use draftmux_agent::{Agent, Content, Event, Events, content_text};
@@ -33,9 +34,9 @@ use draftmux_chat_ui::{
     COMPOSER_RADIUS, Chat, ChatHost, StartedAgent, SwitchOffer, chat_model, close_button,
     quote_label,
 };
-use draftmux_claude_rpc::{ClaudeAgent, DraftContext, DraftSession, Record};
+use draftmux_claude_rpc::{ClaudeAgent, DraftContext, DraftSession};
 use draftmux_pi_rpc::{DraftExtension, LaunchSpec, PiAgent};
-use draftmux_storage::{Backend, ClaudeSession, Draft, PiSession, SourceKind, Store};
+use draftmux_storage::{AgySession, Backend, ClaudeSession, Draft, PiSession, SourceKind, Store};
 use draftmux_ui::assets::QUOTE_ICON;
 use draftmux_ui::shadow;
 use draftmux_ui::theme::{self, Palette};
@@ -64,12 +65,24 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How long pi gets to answer a request. pi answers a prompt only after
 /// compacting and running input hooks or an extension command.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2 * 60);
-/// What a Claude draft's agent asks the app to keep in the draft's
-/// descriptor.
-type Records = futures::channel::mpsc::UnboundedReceiver<Record>;
+/// What a Claude draft's agent asks the app to keep in its descriptor.
+type ClaudeRecords = futures::channel::mpsc::UnboundedReceiver<draftmux_claude_rpc::Record>;
+
+/// Something a draft's agent asks the app to keep in its descriptor.
+#[derive(Debug, Clone)]
+pub enum Record {
+    Claude(draftmux_claude_rpc::Record),
+    Agy(draftmux_acp_rpc::Record),
+}
 
 /// How long `claude --version` gets to answer.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
+/// An Antigravity draft's process: how long agy gets to answer a request
+/// other than a prompt.
+const AGY_CONFIG: draftmux_acp_rpc::Config = draftmux_acp_rpc::Config {
+    idle_timeout: IDLE_TIMEOUT,
+    request_timeout: REQUEST_TIMEOUT,
+};
 /// A Claude draft's process: how long claude gets to answer a control
 /// request, and the longest line it may print.
 const CLAUDE_CONFIG: draftmux_claude_rpc::Config = draftmux_claude_rpc::Config {
@@ -98,8 +111,7 @@ pub enum ChatEvent {
     /// Draft `id`'s agent accepted a prompt; a rejected or failed one isn't
     /// reported.
     Accepted { id: String },
-    /// Draft `id`'s Claude agent reported something its descriptor must
-    /// keep. Record it in the draft's `meta.json`.
+    /// Draft `id`'s agent reported something its descriptor must keep. Record it in the draft's `meta.json`.
     Recorded { id: String, record: Record },
     /// The user asked to move draft `id`, which continues no session, to a
     /// new session on the other agent. Record it, then pass the draft to
@@ -609,6 +621,7 @@ impl ChatHost for DraftHost {
                     }
                 }
                 Backend::Claude(_) => chat_model::Backend::Claude,
+                Backend::Agy(_) => chat_model::Backend::Agy,
             };
             let (agent, events, records) = match &draft.meta.backend {
                 Backend::Pi(pi) => {
@@ -623,7 +636,17 @@ impl ChatHost for DraftHost {
                     };
                     let program = cx.background_executor().spawn(check).await?;
                     let (agent, events, records) = claude_agent(&draft, claude, &env, program)?;
-                    (agent, events, Some(records))
+                    (agent, events, Some(records.map(Record::Claude).boxed()))
+                }
+                Backend::Agy(agy) => {
+                    // Runs agy, so off the UI thread.
+                    let check = {
+                        let env = env.clone();
+                        async move { agy_program(&env) }
+                    };
+                    let program = cx.background_executor().spawn(check).await?;
+                    let (agent, events, records) = agy_agent(&draft, agy, &env, program)?;
+                    (agent, events, Some(records.map(Record::Agy).boxed()))
                 }
             };
             let tasks = records
@@ -655,6 +678,7 @@ impl ChatHost for DraftHost {
         use draftmux_chat_ui::AgentKind;
         match self.draft(id).map(|draft| draft.meta.backend.clone()) {
             Some(Backend::Claude(_)) => AgentKind::Claude,
+            Some(Backend::Agy(_)) => AgentKind::Agy,
             _ => AgentKind::Pi,
         }
     }
@@ -677,6 +701,12 @@ impl ChatHost for DraftHost {
                  servers, and may edit only the draft."
                     .to_owned(),
             )),
+            Backend::Agy(_) => Some((
+                "Edits the draft only".to_owned(),
+                "Antigravity runs this draft with your agy settings, asks Draftmux before every \
+                 file change, and may edit only the draft."
+                    .to_owned(),
+            )),
             Backend::Pi(pi) => {
                 let dir = &pi.agent_dir;
                 profile_label(dir, std::env::home_dir().as_deref())
@@ -694,6 +724,7 @@ impl ChatHost for DraftHost {
         let (from, to, tooltip) = match draft.meta.backend {
             Backend::Claude(_) => ("Claude Code", "pi", "Switch to Pi"),
             Backend::Pi(_) => ("pi", "Claude Code", "Switch to Claude Code"),
+            Backend::Agy(_) => return None,
         };
         Some(SwitchOffer {
             tooltip: tooltip.into(),
@@ -856,15 +887,24 @@ fn first_draft_prompt(note: Option<&str>) -> String {
     text
 }
 
-/// Keeps `record` in a Claude draft's `backend`.
+/// Keeps `record` in the draft's `backend`, when it is the backend the
+/// record is for.
 pub fn record(backend: &mut Backend, record: &Record) {
-    let Backend::Claude(claude) = backend else {
-        return;
-    };
-    match record {
-        Record::Transcript(path) => claude.transcript = Some(path.clone()),
-        Record::Model(model) => claude.model = Some(model.clone()),
-        Record::Effort(effort) => claude.effort = effort.clone(),
+    use draftmux_acp_rpc::Record as A;
+    use draftmux_claude_rpc::Record as C;
+    match (backend, record) {
+        (Backend::Claude(claude), Record::Claude(record)) => match record {
+            C::Transcript(path) => claude.transcript = Some(path.clone()),
+            C::Model(model) => claude.model = Some(model.clone()),
+            C::Effort(effort) => claude.effort = effort.clone(),
+        },
+        (Backend::Agy(agy), Record::Agy(record)) => match record {
+            A::Session(id) => agy.session_id = Some(id.clone()),
+            A::Transcript(path) => agy.transcript = Some(path.clone()),
+            A::Model(model) => agy.model = Some(model.clone()),
+            A::Thinking(level) => agy.thought_level = Some(level.clone()),
+        },
+        _ => {}
     }
 }
 
@@ -934,6 +974,84 @@ pub(crate) fn claude_version(
     draftmux_claude_rpc::check_version(program, &output)
 }
 
+/// The `agy` on the login shell's PATH, once its version is supported.
+/// Blocks while it runs agy.
+pub(crate) fn agy_program(env: &ShellEnv) -> Result<PathBuf, String> {
+    let program = env.find(draftmux_acp_rpc::agy::PROGRAM).ok_or_else(|| {
+        let mut message = "Antigravity's agy wasn't found on your login shell's PATH. Install \
+                           agy or add its directory to PATH in your shell profile, then restart \
+                           Draftmux."
+            .to_owned();
+        if let Some(err) = env.capture_error() {
+            message.push_str(&format!(
+                " (Couldn't read the login shell environment: {err}.)"
+            ));
+        }
+        message
+    })?;
+    check_agy(&program, env.vars())?;
+    Ok(program)
+}
+
+/// Fails unless `program`'s agy version is supported. Blocks while it runs
+/// agy with `env`. Only a supported
+/// version is remembered, so a failed check is tried again next time.
+pub(crate) fn check_agy(program: &Path, env: &[(OsString, OsString)]) -> Result<(), String> {
+    static SUPPORTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    if !SUPPORTED
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|known| known == program)
+    {
+        let mut command = std::process::Command::new(program);
+        command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+        draftmux_acp_rpc::agy::version_args(&mut command);
+        let output = crate::process::run("Antigravity", command, None, VERSION_TIMEOUT, None)?;
+        let version = draftmux_acp_rpc::agy::check_version(&output)?;
+        eprintln!("draftmux: Antigravity {version} at {}", program.display());
+        SUPPORTED.lock().unwrap().push(program.to_owned());
+    }
+    Ok(())
+}
+
+/// The file an Antigravity draft's conversation is recorded in.
+pub(crate) fn agy_transcript(draft: &Draft, agy: &AgySession) -> PathBuf {
+    agy.transcript
+        .clone()
+        .unwrap_or_else(|| draft.session_dir().join("conversation.jsonl"))
+}
+
+fn agy_agent(
+    draft: &Draft,
+    agy: &AgySession,
+    env: &Arc<ShellEnv>,
+    program: PathBuf,
+) -> Result<(Arc<dyn Agent>, Events, draftmux_acp_rpc::Records), String> {
+    let env = env.clone();
+    let session = draftmux_acp_rpc::DraftSession {
+        command: Arc::new(move || {
+            let mut command = env.command(&program);
+            command.args(draftmux_acp_rpc::agy::acp_args());
+            command
+        }),
+        cwd: draft.meta.cwd.clone(),
+        session_id: agy.session_id.clone(),
+        model: agy.model.clone(),
+        thinking: agy.thought_level.clone(),
+        transcript: agy_transcript(draft, agy),
+    };
+    let context = draftmux_acp_rpc::DraftContext {
+        draft_path: draft.draft_path(),
+        instructions: draft.meta.settings.instructions.clone().unwrap_or_default(),
+        target: Box::new(target_syntax(draft)),
+        summary: summary_message(draft),
+    };
+    let (agent, events, records) =
+        AcpDraftAgent::new(session, draftmux_acp_rpc::agy::FLAVOR, AGY_CONFIG, context)?;
+    Ok((Arc::new(agent), events, records))
+}
+
 /// `draft`'s Claude Code session, from its descriptor.
 pub(crate) fn draft_session(draft: &Draft, claude: &ClaudeSession) -> DraftSession {
     DraftSession {
@@ -950,7 +1068,7 @@ fn claude_agent(
     claude: &ClaudeSession,
     env: &ShellEnv,
     program: PathBuf,
-) -> Result<(Arc<dyn Agent>, Events, Records), String> {
+) -> Result<(Arc<dyn Agent>, Events, ClaudeRecords), String> {
     let spec = draftmux_claude_rpc::LaunchSpec {
         program,
         cwd: draft.meta.cwd.clone(),

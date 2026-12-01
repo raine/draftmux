@@ -97,8 +97,8 @@ profile.
 
 ### Agents
 
-Drafts are written by [pi](https://github.com/earendil-works/pi) or Claude Code
-2.1.293 or later.
+Drafts are written by [pi](https://github.com/earendil-works/pi), Claude Code
+2.1.293 or later, or Google Antigravity's `agy` 1.5.0 or later.
 
 Editing, previews, copying and Markdown formatting of GitHub and rich-text
 drafts work without either.
@@ -125,9 +125,12 @@ A draft runs on the agent of the session it came from: pi sessions continue on
 pi and Claude Code sessions on Claude Code. To draft Claude Code sessions on pi
 instead, converted from the transcript, set Backend to pi in Settings, globally
 or for one directory. For a single draft, ask the skill
-(`/draftmux PR description, on pi`) or pass `--backend pi` or
-`--backend claude` to `draftmux open`. A draft stays on the agent it was
-created with.
+(`/draftmux PR description, on pi`) or pass `--backend pi`,
+`--backend claude` or `--backend agy` to `draftmux open`. A draft stays on the
+agent it was created with.
+
+To draft on Antigravity, set Backend to Antigravity in Settings or pass
+`--backend agy`. An Antigravity draft always starts from a summary hand-off.
 
 ## How it works with pi
 
@@ -160,6 +163,25 @@ created with.
   model.
 - If Draftmux can't run Claude Code, `open` reports an error instead of
   switching to pi.
+
+## How it works with Antigravity
+
+- The draft starts a new Antigravity session from the hand-off summary and
+  the path of the session it came from, which the agent can read for
+  details. Draftmux drives `agy acp`, one process per draft, with your own
+  login and settings.
+- Draftmux approves each file change through agy's permission requests and
+  refuses changes to anything but the draft. Reading files and running shell
+  commands are allowed. If agy's own settings approve a file change without
+  asking, the draft's agent stops and Draftmux names the setting to change:
+  `permissions.allow` or `toolPermission` in
+  `~/.gemini/antigravity-cli/settings.json`.
+- The model chip picks the draft's model and thinking level, and the draft
+  keeps the choice.
+- Selection actions run in a new Antigravity session given the draft's
+  summary. Draftmux deletes that session afterwards with
+  `agy conversations clean`. The draft's own session stays in agy's
+  conversation list.
 
 ## Configuration
 

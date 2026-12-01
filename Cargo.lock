@@ -1484,6 +1484,7 @@ dependencies = [
  "clap",
  "claude-convert",
  "comrak",
+ "draftmux-acp-rpc",
  "draftmux-agent",
  "draftmux-chat-ui",
  "draftmux-claude-rpc",
@@ -1518,6 +1519,20 @@ dependencies = [
  "uds_windows",
  "uuid",
  "windows-sys",
+]
+
+[[package]]
+name = "draftmux-acp-rpc"
+version = "0.1.0"
+dependencies = [
+ "draftmux-agent",
+ "draftmux-process",
+ "futures",
+ "libc",
+ "serde",
+ "serde_json",
+ "similar",
+ "tempfile",
 ]
 
 [[package]]
