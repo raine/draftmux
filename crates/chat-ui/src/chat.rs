@@ -1229,7 +1229,7 @@ impl Chat {
 
     fn header(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.session().map_or(AgentKind::Pi, |session| session.kind);
-        let icon = kind.icon();
+        let (icon, icon_size) = kind.icon();
         let id = self.current.as_deref();
         let switch = id.and_then(|id| self.host.switch_offer(id, cx));
         let busy = self.busy();
@@ -1251,15 +1251,13 @@ impl Chat {
                     .flex()
                     .items_center()
                     .gap(px(7.))
-                    .when_some(icon, |agent, (path, size)| {
-                        agent.child(
-                            svg()
-                                .path(path)
-                                .size(px(size))
-                                .flex_none()
-                                .text_color(palette.muted),
-                        )
-                    })
+                    .child(
+                        svg()
+                            .path(icon)
+                            .size(px(icon_size))
+                            .flex_none()
+                            .text_color(palette.muted),
+                    )
                     .child(
                         div()
                             .text_size(px(12.))

@@ -53,17 +53,17 @@ impl AgentKind {
         }
     }
 
-    /// The header's icon for the agent and its size in pixels, if it has
-    /// one. opencode has the generic terminal glyph.
-    pub fn icon(self) -> Option<(&'static str, f32)> {
-        use draftmux_ui::assets::{CLAUDE_CODE_ICON, PI_ICON, TOOL_BASH_ICON};
+    /// The header's icon for the agent and its size in pixels. opencode has
+    /// the generic terminal glyph.
+    pub fn icon(self) -> (&'static str, f32) {
+        use draftmux_ui::assets::{ANTIGRAVITY_ICON, CLAUDE_CODE_ICON, PI_ICON, TOOL_BASH_ICON};
         match self {
             // The starburst's thin rays need a little more room than the pi
             // mark's solid blocks to look the same size.
-            AgentKind::Claude => Some((CLAUDE_CODE_ICON, 14.)),
-            AgentKind::Pi => Some((PI_ICON, 12.)),
-            AgentKind::Opencode => Some((TOOL_BASH_ICON, 13.)),
-            AgentKind::Agy => None,
+            AgentKind::Claude => (CLAUDE_CODE_ICON, 14.),
+            AgentKind::Pi => (PI_ICON, 12.),
+            AgentKind::Opencode => (TOOL_BASH_ICON, 13.),
+            AgentKind::Agy => (ANTIGRAVITY_ICON, 13.),
         }
     }
 }
