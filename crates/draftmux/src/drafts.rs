@@ -60,6 +60,7 @@ mod tests {
                 source: Some(Source {
                     kind: SourceKind::Pi,
                     path: "/tmp/s.jsonl".into(),
+                    session_id: None,
                 }),
                 cwd: "/tmp".into(),
                 backend: draftmux_storage::Backend::pi("/tmp/.pi/agent"),

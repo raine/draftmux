@@ -1180,6 +1180,8 @@ impl Chrome {
             draftmux_storage::Backend::Pi(_) => edit::AgentKind::Claude,
             // Antigravity drafts aren't offered a switch.
             draftmux_storage::Backend::Agy(_) => return,
+            // Never reached: every opencode draft continues a session.
+            draftmux_storage::Backend::Opencode(_) => return,
         };
         let Some(home) = std::env::home_dir() else {
             self.show_error("Couldn't switch agents: no home directory", cx);

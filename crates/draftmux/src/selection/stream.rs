@@ -1,6 +1,7 @@
 //! Complete-option previews from the agent's one-shot JSON event stream:
 //! pi's events, Claude Code's stream-json frames, or an ACP agent's
-//! session updates.
+//! session updates. opencode answers in one piece, so its options arrive
+//! together and need no stream.
 
 use std::time::Instant;
 
@@ -15,6 +16,7 @@ pub(crate) enum Agent {
     Pi,
     Claude,
     Agy,
+    Opencode,
 }
 
 impl Agent {
@@ -24,6 +26,7 @@ impl Agent {
             draftmux_storage::Backend::Pi(_) => Agent::Pi,
             draftmux_storage::Backend::Claude(_) => Agent::Claude,
             draftmux_storage::Backend::Agy(_) => Agent::Agy,
+            draftmux_storage::Backend::Opencode(_) => Agent::Opencode,
         }
     }
 
@@ -33,6 +36,7 @@ impl Agent {
             Agent::Pi => "pi",
             Agent::Claude => "Claude Code",
             Agent::Agy => "Antigravity",
+            Agent::Opencode => "opencode",
         }
     }
 }
@@ -123,6 +127,7 @@ impl Stream {
                     Agent::Pi => self.event(event, preview)?,
                     Agent::Claude => self.claude_event(&event, preview)?,
                     Agent::Agy => self.acp_update(&event, preview)?,
+                    Agent::Opencode => unreachable!("opencode's reply isn't streamed"),
                 }
             }
         }
@@ -175,7 +180,7 @@ impl Stream {
     }
 
     /// The reply's options, or its text as the only one.
-    fn parse(&self, text: &str) -> Result<Vec<String>, String> {
+    pub(super) fn parse(&self, text: &str) -> Result<Vec<String>, String> {
         let name = self.agent.name();
         match self.format {
             Format::Options(count) => super::parse(name, text, count),

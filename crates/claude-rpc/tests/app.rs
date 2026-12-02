@@ -81,6 +81,7 @@ impl App {
             source: Some(Source {
                 kind: SourceKind::Claude,
                 path: "/tmp/source.jsonl".into(),
+                session_id: None,
             }),
             cwd: self.root(),
             backend: Backend::Claude(ClaudeSession {

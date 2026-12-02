@@ -13,7 +13,11 @@ use draftmux_storage::{FileSave, Store};
 
 /// Write a draft back to the file it was opened from.
 #[derive(clap::Args, Debug)]
-#[command(group(ArgGroup::new("draft").required(true).args(["id", "source"])))]
+#[command(group(
+    ArgGroup::new("draft")
+        .required(true)
+        .args(["id", "source", "opencode_session"])
+))]
 pub struct Args {
     /// Draft ID, as printed by `draftmux open`.
     id: Option<String>,
@@ -21,10 +25,25 @@ pub struct Args {
     /// open`. If several drafts match, the most recently active one is saved.
     #[arg(long, value_name = "SESSION_FILE")]
     source: Option<PathBuf>,
+    /// opencode session the draft was handed off from, as passed to
+    /// `draftmux open --opencode-session`. If several drafts match, the most
+    /// recently active one is saved.
+    #[arg(long, value_name = "ID")]
+    opencode_session: Option<String>,
     /// Write the file even if it was changed or removed since the draft last
     /// read or wrote it.
     #[arg(long)]
     overwrite: bool,
+}
+
+impl Args {
+    fn lookup(&self) -> crate::show::Lookup<'_> {
+        crate::show::Lookup::new(
+            self.id.as_deref(),
+            self.source.as_deref(),
+            self.opencode_session.as_deref(),
+        )
+    }
 }
 
 /// Runs the command against the default drafts directory.
@@ -34,7 +53,7 @@ pub fn main(args: Args) -> Result<()> {
 }
 
 fn run(args: &Args, store: &Store, out: &mut impl Write, err: &mut impl Write) -> Result<()> {
-    let draft = crate::show::resolve(args.id.as_deref(), args.source.as_deref(), store, err)?;
+    let draft = crate::show::resolve(args.lookup(), store, err)?;
     let Some(file) = &draft.meta.file else {
         bail!("draft {} wasn't opened from a file", draft.id);
     };
@@ -86,6 +105,7 @@ mod tests {
                 source: Some(Source {
                     kind: SourceKind::Pi,
                     path: std::path::absolute("/s/a.jsonl").unwrap(),
+                    session_id: None,
                 }),
                 cwd: "/tmp/repo".into(),
                 backend: Backend::pi("/tmp/.pi/agent"),

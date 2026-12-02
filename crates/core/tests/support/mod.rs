@@ -207,6 +207,7 @@ impl Script {
             Some(Source {
                 kind: SourceKind::Pi,
                 path: "/home/u/.pi/sessions/source.jsonl".into(),
+                session_id: None,
             }),
         )
     }

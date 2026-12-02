@@ -20,6 +20,7 @@ mod ipc;
 mod list;
 mod markup_view;
 mod open;
+mod opencode;
 #[cfg(test)]
 mod performance;
 // Linux and Windows share one implementation.

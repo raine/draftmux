@@ -10,7 +10,10 @@
 //! transcript. On Claude Code, a Claude Code transcript is continued as a
 //! native Claude Code session, forked from a snapshot of it taken into the
 //! draft's session directory. On Antigravity (`agy`), the draft starts a
-//! fresh session from the summary the handing-off agent writes.
+//! fresh session from the summary the handing-off agent writes. An opencode
+//! session (`--opencode-session`) always continues on opencode 2, as an
+//! archived fork of the session, or a new session in its directory for a
+//! summary hand-off.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -21,29 +24,45 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use claude_convert::ModelSelection;
 use draftmux_claude_rpc::Snapshot;
+use draftmux_opencode_rpc::{CommandFactory, ModelRef};
 use draftmux_pi_rpc::{ForkSpec, ModelOverride};
 use draftmux_settings::{DraftBackend, Settings};
 use draftmux_storage::{
-    AgySession, Backend, ClaudeFork, ClaudeSession, Draft, LinkedFile, NewDraft, PiSession, Source,
-    SourceKind, Store, Target,
+    AgySession, Backend, ClaudeFork, ClaudeSession, Draft, LinkedFile, NewDraft, OpencodeBoundary,
+    OpencodeFork, OpencodeModel, OpencodeSession, PiSession, Source, SourceKind, Store, Target,
 };
 
-use crate::{ipc, resources, source};
+use crate::{ipc, opencode, resources, source};
 
-/// How long pi gets to start and fork the source session.
+/// How long pi gets to start and fork the source session, and opencode each
+/// request that reads, forks or creates a session.
 const FORK_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Create a draft from a pi or Claude Code session, focus it in the app and
-/// print its ID.
+/// Create a draft from a pi, Claude Code or opencode session, focus it in the
+/// app and print its ID.
 #[derive(clap::Args, Debug)]
 pub struct Args {
     /// pi session file or Claude Code transcript to hand off from.
-    session_file: PathBuf,
+    #[arg(required_unless_present_any = ["source", "opencode_session"])]
+    session_file: Option<PathBuf>,
+    /// The session file to hand off from, as `show --source` takes it; the
+    /// same as SESSION_FILE.
+    #[arg(long, value_name = "SESSION_FILE", conflicts_with = "session_file")]
+    source: Option<PathBuf>,
+    /// opencode 2 session to hand off from, by ID (`ses_…`), as opencode's
+    /// shell sets `OPENCODE_SESSION_ID`. The draft runs on opencode 2.
+    #[arg(
+        long,
+        value_name = "ID",
+        conflicts_with_all = ["session_file", "source", "pi_agent_dir"]
+    )]
+    opencode_session: Option<String>,
     /// Agent the draft runs on. `claude` continues a Claude Code transcript
     /// as a native Claude Code session; a pi session can only continue on
-    /// pi. `agy` starts a fresh Google Antigravity session from the summary
-    /// and needs `--summary`. Defaults to the backend Draftmux's settings give the session's
-    /// directory, else pi.
+    /// pi, and an opencode session on opencode. `agy` starts a fresh Google
+    /// Antigravity session from the summary and needs `--summary`. Defaults
+    /// to the backend Draftmux's settings give the session's directory, else
+    /// pi.
     #[arg(long, value_enum)]
     backend: Option<BackendArg>,
     /// pi profile to pin the draft to (`PI_CODING_AGENT_DIR`). Defaults to the
@@ -66,8 +85,8 @@ pub struct Args {
     draft_file: Option<PathBuf>,
     /// Read a summary of the session from stdin and start the draft's
     /// session fresh from it instead of from the session's history. The
-    /// draft's agent can still read the session file for details the
-    /// summary leaves out.
+    /// draft's agent can still read a session file for details the summary
+    /// leaves out.
     #[arg(long)]
     summary: bool,
     /// The summary read from stdin for `--summary`.
@@ -80,6 +99,7 @@ enum BackendArg {
     Pi,
     Claude,
     Agy,
+    Opencode,
 }
 
 /// Parses `--target`, offering every target's name and accepting its
@@ -106,6 +126,7 @@ pub fn main(args: Args) -> Result<u8> {
         .map_or_else(|_| PathBuf::from("pi"), Path::to_path_buf);
     let pi = || Command::new(&program);
     let claude = claude_available;
+    let opencode = opencode_available;
     let settings = load_settings();
     let mut args = args;
     if args.summary {
@@ -117,9 +138,12 @@ pub fn main(args: Args) -> Result<u8> {
     let draft = create(
         &args,
         &Store::open_default()?,
-        &pi,
-        &claude,
-        &agy_available,
+        &Agents {
+            pi: &pi,
+            claude: &claude,
+            agy: &agy_available,
+            opencode: &opencode,
+        },
         &settings,
     )?;
     // Printed before focusing: the draft exists and `show` can read it even
@@ -157,6 +181,40 @@ pub(crate) fn claude_available() -> Result<(), String> {
 pub(crate) fn agy_available() -> Result<(), String> {
     let env = shell_env::ShellEnv::capture();
     crate::chat::agy_program(&env).map(drop)
+}
+
+/// The opencode 2 the app runs, with the login shell's environment it runs
+/// it with, or a message for the user.
+pub(crate) fn opencode_available() -> Result<Opencode, String> {
+    let env = shell_env::ShellEnv::capture();
+    let program = opencode::program(env.vars())?;
+    Ok(Opencode {
+        program,
+        vars: env.vars().to_vec(),
+    })
+}
+
+/// An opencode 2 executable and the environment to run it with.
+pub(crate) struct Opencode {
+    pub program: PathBuf,
+    pub vars: Vec<(OsString, OsString)>,
+}
+
+impl Opencode {
+    /// Commands for its server, run in `cwd`.
+    fn command(&self, cwd: &Path) -> CommandFactory {
+        opencode::command_factory(self.program.clone(), self.vars.clone(), cwd.to_owned())
+    }
+}
+
+/// What starting each agent takes: `pi` builds the base pi command; `claude`
+/// and `agy` fail, with a message for the user, unless the app can run
+/// Claude Code or Antigravity; `opencode` finds the opencode 2 the app runs.
+struct Agents<'a> {
+    pi: &'a dyn Fn() -> Command,
+    claude: &'a dyn Fn() -> Result<(), String>,
+    agy: &'a dyn Fn() -> Result<(), String>,
+    opencode: &'a dyn Fn() -> Result<Opencode, String>,
 }
 
 /// Draftmux's settings, or the defaults with a warning when they can't be
@@ -200,42 +258,13 @@ pub(crate) fn is_repository_markdown(file: &Path) -> bool {
         .is_ok_and(|status| status.code() == Some(1))
 }
 
-/// `pi` builds the base pi command; `claude` and `agy` fail, with a message
-/// for the user, unless the app can run Claude Code or Antigravity. `settings` are resolved for the
-/// source session's directory and kept in the draft. Unless they set a
-/// drafting model, a pi source continues on its own model, a Claude Code
-/// source converted to pi on the profile's default and one on Claude Code on
+/// `settings` are resolved for the source session's directory and kept in
+/// the draft. Unless they set a drafting model, a pi source continues on its
+/// own model, a Claude Code source converted to pi on the profile's default
+/// and one on Claude Code on its own model. An opencode session continues on
 /// its own model.
-fn create(
-    args: &Args,
-    store: &Store,
-    pi: &dyn Fn() -> Command,
-    claude: &dyn Fn() -> Result<(), String>,
-    agy: &dyn Fn() -> Result<(), String>,
-    settings: &Settings,
-) -> Result<Draft> {
-    // `show --source` matches this path exactly and normalizes its argument
-    // the same way.
-    let path = std::path::absolute(&args.session_file)
-        .with_context(|| format!("resolving {}", args.session_file.display()))?;
-    let info = source::inspect(&path)?;
-    let home = std::env::home_dir().context("no home directory")?;
-    let resolved = settings.resolve(&info.cwd, &home);
-    let on_agy = match args.backend {
-        Some(backend) => backend == BackendArg::Agy,
-        None => resolved.backend.value == DraftBackend::Agy,
-    };
-    let on_claude = match args.backend {
-        Some(backend) => backend == BackendArg::Claude,
-        None => resolved.backend.value == DraftBackend::SameAsSource,
-    } && info.kind == SourceKind::Claude;
-    if args.backend == Some(BackendArg::Claude) && info.kind == SourceKind::Pi {
-        bail!(
-            "{} is a pi session, and Claude Code can only continue its own sessions; \
-             leave out --backend claude to continue it on pi",
-            path.display()
-        );
-    }
+fn create(args: &Args, store: &Store, agents: &Agents, settings: &Settings) -> Result<Draft> {
+    let (pi, claude, agy) = (agents.pi, agents.claude, agents.agy);
     let summary = match &args.summary_text {
         Some(text) if text.trim().is_empty() => {
             bail!("--summary read no summary from stdin; pass it with a heredoc")
@@ -255,7 +284,7 @@ fn create(
         }
         None => (String::new(), None),
     };
-    let target = match (args.target, &args.draft_file) {
+    let target = |resolved: &draftmux_settings::Resolved| match (args.target, &args.draft_file) {
         (Some(target), _) => target,
         (None, Some(file)) if is_repository_markdown(file) => {
             eprintln!(
@@ -266,6 +295,78 @@ fn create(
         }
         (None, _) => resolved.target.value,
     };
+    let home = std::env::home_dir().context("no home directory")?;
+    let Some(session_file) = args.session_file.as_ref().or(args.source.as_ref()) else {
+        let id = args
+            .opencode_session
+            .as_deref()
+            .expect("clap requires a session file or --opencode-session");
+        if let Some(backend @ (BackendArg::Pi | BackendArg::Claude | BackendArg::Agy)) =
+            args.backend
+        {
+            let name = match backend {
+                BackendArg::Pi => "pi",
+                BackendArg::Claude => "claude",
+                _ => "agy",
+            };
+            bail!(
+                "{id} is an opencode session, and only opencode can continue it; leave out \
+                 --backend {name}"
+            );
+        }
+        let new = |cwd: PathBuf, resolved: &draftmux_settings::Resolved| NewDraft {
+            target: target(resolved),
+            title: String::new(),
+            source: Some(Source::opencode(id)),
+            cwd,
+            // Replaced by the draft's own session.
+            backend: Backend::Opencode(OpencodeSession {
+                session_id: id.to_owned(),
+                fork: None,
+                model: None,
+            }),
+            note: args.note.clone(),
+            summary: summary.clone(),
+            settings: {
+                let mut settings = resolved.draft_settings();
+                // Pi's; the opencode session keeps its own.
+                settings.selection_model = None;
+                settings
+            },
+            text: text.clone(),
+            file: file.clone(),
+        };
+        return create_opencode(store, id, agents.opencode, settings, &home, new);
+    };
+    // `show --source` matches this path exactly and normalizes its argument
+    // the same way.
+    let path = std::path::absolute(session_file)
+        .with_context(|| format!("resolving {}", session_file.display()))?;
+    let info = source::inspect(&path)?;
+    if args.backend == Some(BackendArg::Opencode) {
+        bail!(
+            "{} isn't an opencode session, and opencode can only continue its own; pass \
+             --opencode-session with an opencode session's ID",
+            path.display()
+        );
+    }
+    let resolved = settings.resolve(&info.cwd, &home);
+    let on_agy = match args.backend {
+        Some(backend) => backend == BackendArg::Agy,
+        None => resolved.backend.value == DraftBackend::Agy,
+    };
+    let on_claude = match args.backend {
+        Some(backend) => backend == BackendArg::Claude,
+        None => resolved.backend.value == DraftBackend::SameAsSource,
+    } && info.kind == SourceKind::Claude;
+    if args.backend == Some(BackendArg::Claude) && info.kind == SourceKind::Pi {
+        bail!(
+            "{} is a pi session, and Claude Code can only continue its own sessions; \
+             leave out --backend claude to continue it on pi",
+            path.display()
+        );
+    }
+    let target = target(&resolved);
     if on_agy {
         let Some(summary) = summary else {
             bail!(
@@ -293,10 +394,7 @@ fn create(
         let new = NewDraft {
             target,
             title: String::new(),
-            source: Some(Source {
-                kind: info.kind,
-                path: path.clone(),
-            }),
+            source: Some(Source::file(info.kind, path.clone())),
             cwd: info.cwd,
             backend: Backend::Agy(AgySession::default()),
             note: args.note.clone(),
@@ -331,10 +429,7 @@ fn create(
         let new = NewDraft {
             target,
             title: String::new(),
-            source: Some(Source {
-                kind: info.kind,
-                path: path.clone(),
-            }),
+            source: Some(Source::file(info.kind, path.clone())),
             cwd: info.cwd,
             backend: Backend::Claude(session.clone()),
             note: args.note.clone(),
@@ -360,10 +455,7 @@ fn create(
     let new = |path, cwd, pi_agent_dir: &Path| NewDraft {
         target,
         title: String::new(),
-        source: Some(Source {
-            kind: info.kind,
-            path,
-        }),
+        source: Some(Source::file(info.kind, path)),
         cwd,
         backend: Backend::pi(pi_agent_dir),
         note: args.note.clone(),
@@ -436,6 +528,81 @@ fn create(
                 }))
             })
         }
+        SourceKind::Opencode => unreachable!("an opencode source isn't a file"),
+    }
+}
+
+/// Creates the opencode draft `new` makes for the session's directory and
+/// the settings resolved for it: on the source session `id`'s fork, or on
+/// a new session in its directory when the draft has a summary. Both are
+/// archived, so opencode's session lists leave them out, and both run on
+/// the source's model. A draft's backend never changes, so an unusable
+/// opencode creates nothing.
+fn create_opencode(
+    store: &Store,
+    id: &str,
+    opencode: &dyn Fn() -> Result<Opencode, String>,
+    settings: &Settings,
+    home: &Path,
+    new: impl FnOnce(PathBuf, &draftmux_settings::Resolved) -> NewDraft,
+) -> Result<Draft> {
+    if !draftmux_storage::is_opencode_session_id(id) {
+        bail!("{id:?} is not an opencode session ID, which looks like ses_…");
+    }
+    let opencode =
+        opencode().map_err(|err| anyhow!("can't continue opencode session {id}: {err}"))?;
+    let here = std::env::current_dir().context("reading the current directory")?;
+    let info = draftmux_opencode_rpc::session_info(&opencode.command(&here), id, FORK_TIMEOUT)
+        .map_err(|err| anyhow!("reading opencode session {id}: {err}"))?;
+    let cwd = info.directory;
+    if !cwd.is_dir() {
+        bail!(
+            "opencode session {id} was started in {}, which no longer exists",
+            cwd.display()
+        );
+    }
+    let new = new(cwd.clone(), &settings.resolve(&cwd, home));
+    let fresh = new.summary.is_some();
+    let model = info.model;
+    store.create_with_session(new, |_| {
+        let command = opencode.command(&cwd);
+        if fresh {
+            let session = draftmux_opencode_rpc::create_session(
+                &command,
+                &cwd,
+                model.as_ref(),
+                true,
+                FORK_TIMEOUT,
+            )
+            .map_err(|err| anyhow!("starting an opencode session for {id}: {err}"))?;
+            return Ok(Backend::Opencode(OpencodeSession {
+                session_id: session,
+                fork: None,
+                model: model.map(stored_model),
+            }));
+        }
+        let forked = draftmux_opencode_rpc::fork(&command, id, None, true, FORK_TIMEOUT)
+            .map_err(|err| anyhow!("forking opencode session {id}: {err}"))?;
+        Ok(Backend::Opencode(OpencodeSession {
+            session_id: forked.session,
+            fork: Some(OpencodeFork {
+                source_session_id: id.to_owned(),
+                boundary: forked.boundary.map(|boundary| OpencodeBoundary {
+                    message: boundary.message,
+                    before: boundary.before,
+                }),
+            }),
+            model: model.map(stored_model),
+        }))
+    })
+}
+
+/// `model` as a draft's descriptor keeps it.
+fn stored_model(model: ModelRef) -> OpencodeModel {
+    OpencodeModel {
+        provider: model.provider,
+        id: model.id,
+        variant: model.variant,
     }
 }
 
@@ -617,6 +784,85 @@ cat > /dev/null
                 .env("FAKE_PI_ARGS", &args_file);
             command
         }
+    }
+
+    /// `super::create` with no opencode, for sources other agents continue.
+    fn create(
+        args: &Args,
+        store: &Store,
+        pi: &dyn Fn() -> Command,
+        claude: &dyn Fn() -> Result<(), String>,
+        agy: &dyn Fn() -> Result<(), String>,
+        settings: &Settings,
+    ) -> Result<Draft> {
+        let agents = Agents {
+            pi,
+            claude,
+            agy,
+            opencode: &|| panic!("opencode isn't needed"),
+        };
+        super::create(args, store, &agents, settings)
+    }
+
+    /// `super::create` on `opencode`, for an opencode session.
+    fn create_on(
+        args: &Args,
+        store: &Store,
+        opencode: &dyn Fn() -> Result<Opencode, String>,
+    ) -> Result<Draft> {
+        let agents = Agents {
+            pi: &no_pi,
+            claude: &no_claude,
+            agy: &no_agy,
+            opencode,
+        };
+        super::create(args, store, &agents, &Settings::default())
+    }
+
+    /// Runs the fake opencode server with `script` for every server
+    /// started, recording into `dir/record`.
+    fn fake_opencode_with(dir: &Path, script: &str) -> impl Fn() -> Result<Opencode, String> {
+        let path = dir.join("script");
+        fs::write(&path, script).unwrap();
+        let record = dir.join("record");
+        move || {
+            Ok(Opencode {
+                program: crate::opencode::fake_server(),
+                vars: vec![
+                    ("FAKE_OPENCODE_SCRIPT".into(), path.clone().into()),
+                    ("FAKE_OPENCODE_RECORD".into(), record.clone().into()),
+                ],
+            })
+        }
+    }
+
+    /// The requests the fake servers got, as `METHOD PATH` and the body.
+    fn opencode_requests(dir: &Path) -> Vec<(String, Value)> {
+        let text = fs::read_to_string(dir.join("record.requests")).unwrap_or_default();
+        text.lines()
+            .map(|line| {
+                let line: Value = serde_json::from_str(line).unwrap();
+                (
+                    format!(
+                        "{} {}",
+                        line["method"].as_str().unwrap(),
+                        line["path"].as_str().unwrap()
+                    ),
+                    line["body"].clone(),
+                )
+            })
+            .filter(|(request, _)| request != "GET /api/info")
+            .collect()
+    }
+
+    /// The source session's answer: in `cwd`, on a model with a variant.
+    fn opencode_source(cwd: &Path) -> String {
+        let session = json!({"data": {
+            "id": "ses_src",
+            "location": {"directory": cwd},
+            "model": {"providerID": "opencode", "id": "seaglass-alpha-free", "variant": "high"},
+        }});
+        format!("> GET /api/session/ses_src\n< 200 {session}\n")
     }
 
     fn no_pi() -> Command {
@@ -1983,5 +2229,159 @@ cat > /dev/null
             settings,
             "pi's settings changed"
         );
+    }
+
+    #[test]
+    fn opencode_session_is_forked_archived_in_its_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let store = Store::new(tmp.path().join("drafts"));
+        let fork = json!({"data": {
+            "id": "ses_fork",
+            "fork": {"boundary": {"messageID": "msg_9", "type": "after"}},
+        }});
+        let script = format!(
+            "{}> POST /api/session/ses_src/fork\n< 200 {fork}\n",
+            opencode_source(&cwd)
+        );
+        let opencode = fake_opencode_with(tmp.path(), &script);
+        let args = parse(&["--opencode-session", "ses_src", "--target", "github"]);
+        let draft = create_on(&args, &store, &opencode).unwrap();
+
+        let meta = &draft.meta;
+        assert_eq!(meta.cwd, cwd);
+        assert_eq!(meta.source, Some(Source::opencode("ses_src")));
+        assert_eq!(
+            meta.backend,
+            Backend::Opencode(OpencodeSession {
+                session_id: "ses_fork".into(),
+                fork: Some(OpencodeFork {
+                    source_session_id: "ses_src".into(),
+                    boundary: Some(OpencodeBoundary {
+                        message: "msg_9".into(),
+                        before: false,
+                    }),
+                }),
+                model: Some(OpencodeModel {
+                    provider: "opencode".into(),
+                    id: "seaglass-alpha-free".into(),
+                    variant: Some("high".into()),
+                }),
+            })
+        );
+        assert_eq!(meta.settings.selection_model, None);
+        let requests: Vec<String> = opencode_requests(tmp.path())
+            .into_iter()
+            .map(|(request, _)| request)
+            .collect();
+        assert_eq!(
+            requests,
+            [
+                "GET /api/session/ses_src",
+                "POST /api/session/ses_src/fork",
+                "PATCH /api/session/ses_fork",
+            ]
+        );
+        // The fork's server ran in the session's directory.
+        let record: Value =
+            serde_json::from_str(&fs::read_to_string(tmp.path().join("record")).unwrap()).unwrap();
+        assert_eq!(record["cwd"], json!(cwd.canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn opencode_summary_starts_a_new_session_on_the_sources_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let draft_file = tmp.path().join("notes.txt");
+        fs::write(&draft_file, "Start\n").unwrap();
+        let store = Store::new(tmp.path().join("drafts"));
+        let script = format!(
+            "{}> POST /api/session\n< 200 {}\n",
+            opencode_source(&cwd),
+            json!({"data": {"id": "ses_new"}})
+        );
+        let opencode = fake_opencode_with(tmp.path(), &script);
+        let mut args = parse(&[
+            "--opencode-session",
+            "ses_src",
+            "--summary",
+            "--draft-file",
+            draft_file.to_str().unwrap(),
+        ]);
+        args.summary_text = Some("We fixed the cache.\n".into());
+        let draft = create_on(&args, &store, &opencode).unwrap();
+
+        assert_eq!(draft.meta.summary.as_deref(), Some("We fixed the cache."));
+        assert_eq!(store.read_text(&draft.id).unwrap(), "Start\n");
+        let Backend::Opencode(session) = &draft.meta.backend else {
+            panic!("{:?}", draft.meta.backend);
+        };
+        assert_eq!(session.session_id, "ses_new");
+        assert_eq!(session.fork, None);
+        let requests = opencode_requests(tmp.path());
+        let (request, body) = &requests[1];
+        assert_eq!(request, "POST /api/session");
+        assert_eq!(body["location"]["directory"], json!(cwd));
+        assert_eq!(
+            body["model"],
+            json!({"providerID": "opencode", "id": "seaglass-alpha-free", "variant": "high"})
+        );
+        assert_eq!(requests[2].0, "PATCH /api/session/ses_new");
+    }
+
+    #[test]
+    fn opencode_sessions_continue_only_on_opencode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path().join("drafts"));
+        let unused = || -> Result<Opencode, String> { panic!("opencode isn't needed") };
+
+        let args = parse(&["--opencode-session", "ses_src", "--backend", "pi"]);
+        let err = create_on(&args, &store, &unused).unwrap_err().to_string();
+        assert!(err.contains("only opencode can continue it"), "{err}");
+
+        let args = parse(&["--opencode-session", "not-a-session"]);
+        let err = create_on(&args, &store, &unused).unwrap_err().to_string();
+        assert!(err.contains("is not an opencode session ID"), "{err}");
+
+        let session = pi_session(&tmp.path().join("agent"), tmp.path());
+        let args = parse(&[session.to_str().unwrap(), "--backend", "opencode"]);
+        let err = create_on(&args, &store, &unused).unwrap_err().to_string();
+        assert!(err.contains("isn't an opencode session"), "{err}");
+
+        let missing = || Err("Draftmux needs opencode 2 or later".to_owned());
+        let args = parse(&["--opencode-session", "ses_src"]);
+        let err = create_on(&args, &store, &missing).unwrap_err().to_string();
+        assert!(err.contains("needs opencode 2"), "{err}");
+
+        assert!(store.scan().unwrap().drafts.is_empty());
+    }
+
+    #[test]
+    fn opencode_session_in_a_removed_directory_creates_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path().join("drafts"));
+        let script = opencode_source(&tmp.path().join("gone"));
+        let opencode = fake_opencode_with(tmp.path(), &script);
+        let args = parse(&["--opencode-session", "ses_src"]);
+        let err = create_on(&args, &store, &opencode).unwrap_err().to_string();
+        assert!(err.contains("which no longer exists"), "{err}");
+        assert!(store.scan().unwrap().drafts.is_empty());
+    }
+
+    #[test]
+    fn a_session_is_named_one_way() {
+        let try_parse = |argv: &[&str]| {
+            Cli::try_parse_from(std::iter::once("open").chain(argv.iter().copied()))
+        };
+        assert_eq!(
+            parse(&["--source", "/s/a.jsonl"]).source,
+            Some("/s/a.jsonl".into())
+        );
+        assert!(try_parse(&[]).is_err());
+        assert!(try_parse(&["/s/a.jsonl", "--source", "/s/b.jsonl"]).is_err());
+        assert!(try_parse(&["/s/a.jsonl", "--opencode-session", "ses_a"]).is_err());
+        assert!(try_parse(&["--opencode-session", "ses_a", "--pi-agent-dir", "/p"]).is_err());
     }
 }

@@ -1,14 +1,14 @@
 //! The chat's model control: shows the model and thinking setting the
 //! agent resolved for the draft's session, switches the model with a
 //! [`ModelPicker`] and the thinking setting with a menu: pi's thinking
-//! level, or Claude Code's effort.
+//! level, Claude Code's effort or the opencode model's variant.
 //!
 //! What it shows always comes from the agent: the owner passes the state of
 //! each new agent process ([`Event::Ready`](draftmux_agent::Event)), and a
-//! switch shows the state the agent reports after it. pi records a switch in
-//! the session, and a Claude draft's descriptor keeps it, so the draft keeps
-//! the model and thinking setting across restarts. For Claude, the model a
-//! run reported using is shown beside the one chosen.
+//! switch shows the state the agent reports after it. pi and opencode record
+//! a switch in the session, and a Claude draft's descriptor keeps it, so the
+//! draft keeps the model and thinking setting across restarts. For Claude,
+//! the model a run reported using is shown beside the one chosen.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -37,6 +37,7 @@ pub enum Backend {
     /// Google Antigravity's `agy`, whose model and thinking level are its
     /// session's configuration options.
     Agy,
+    Opencode,
 }
 
 pub struct ChatModel {
@@ -132,6 +133,7 @@ impl ChatModel {
             Backend::Pi { profile_name } => profile_name.clone(),
             Backend::Claude => "Claude Code".into(),
             Backend::Agy => "Antigravity".into(),
+            Backend::Opencode => "OpenCode".into(),
         };
         let picker = cx.new(|cx| {
             let mut picker = ModelPicker::new(profile_name, ModelList::Loading, cx);
@@ -232,6 +234,7 @@ impl ChatModel {
         let what = match self.backend {
             Backend::Pi { .. } | Backend::Agy => "Couldn’t change the thinking level",
             Backend::Claude => "Couldn’t change the effort",
+            Backend::Opencode => "Couldn’t change the variant",
         };
         self.apply(set, what, cx);
     }
@@ -279,6 +282,7 @@ impl ChatModel {
             Backend::Pi { .. } => "π",
             Backend::Claude => "Claude",
             Backend::Agy => "agy",
+            Backend::Opencode => "OpenCode",
         };
         let Some(state) = &self.state else {
             return (format!("{prefix} …").into(), None);
@@ -301,6 +305,9 @@ impl ChatModel {
                     .filter(|running| **running != model.id)
                     .map(|running| running.clone().into()),
             ),
+            (Backend::Opencode, None) => ("OpenCode default model".into(), None),
+            // The tooltip names the provider.
+            (Backend::Opencode, Some(model)) => (model.id.clone().into(), None),
         }
     }
 
@@ -314,10 +321,17 @@ impl ChatModel {
                 model.provider, model.id
             )
             .into(),
-            (Backend::Pi { .. } | Backend::Agy, None) => "Click to switch the model".into(),
+            (Backend::Pi { .. } | Backend::Agy | Backend::Opencode, None) => {
+                "Click to switch the model".into()
+            }
             (Backend::Agy, Some(model)) => {
                 format!("Set to {}. Click to switch the model.", model.id).into()
             }
+            (Backend::Opencode, Some(model)) => format!(
+                "{}/{}. Click to switch the model.",
+                model.provider, model.id
+            )
+            .into(),
             (Backend::Claude, model) => {
                 let chosen = match model {
                     Some(model) => format!("Set to {}", model.id),
@@ -345,19 +359,23 @@ impl ChatModel {
             }
             Backend::Claude => Some(state.thinking.as_deref().unwrap_or(AUTO).to_owned().into()),
             Backend::Agy => state.thinking.clone().map(Into::into),
+            Backend::Opencode => {
+                state.model.as_ref()?;
+                Some(state.thinking.as_deref().unwrap_or(AUTO).to_owned().into())
+            }
         }
     }
 
     /// Whether the model takes a thinking setting but the one shown: pi
-    /// lists only `off` for a model that doesn't think, and Claude no
-    /// efforts for a model without them. Unknown counts as changeable, so
+    /// lists only `off` for a model that doesn't think, Claude no efforts
+    /// for a model without them, and opencode no variants. Unknown counts as changeable, so
     /// a click reads the levels.
     fn changeable(&self) -> bool {
         self.levels
             .as_ref()
             .is_none_or(|levels| match self.backend {
                 Backend::Pi { .. } => levels.len() > 1,
-                Backend::Claude | Backend::Agy => !levels.is_empty(),
+                Backend::Claude | Backend::Agy | Backend::Opencode => !levels.is_empty(),
             })
     }
 
@@ -380,6 +398,13 @@ impl ChatModel {
             (Backend::Claude, true) => {
                 format!("Effort {thinking}. Click to change it for this draft.").into()
             }
+            (Backend::Opencode, false) => "The model has no variants.".into(),
+            (Backend::Opencode, true) if auto => {
+                "The model's default variant. Click to change it for this draft.".into()
+            }
+            (Backend::Opencode, true) => {
+                format!("Variant {thinking}. Click to change it for this draft.").into()
+            }
         }
     }
 
@@ -388,6 +413,7 @@ impl ChatModel {
         let heading = match self.backend {
             Backend::Pi { .. } | Backend::Agy => "Thinking",
             Backend::Claude => "Effort",
+            Backend::Opencode => "Variant",
         };
         let item =
             |label: SharedString, level: Option<String>, detail: Option<&'static str>| MenuItem {

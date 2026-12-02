@@ -36,7 +36,9 @@ use draftmux_chat_ui::{
 };
 use draftmux_claude_rpc::{ClaudeAgent, DraftContext, DraftSession};
 use draftmux_pi_rpc::{DraftExtension, LaunchSpec, PiAgent};
-use draftmux_storage::{AgySession, Backend, ClaudeSession, Draft, PiSession, SourceKind, Store};
+use draftmux_storage::{
+    AgySession, Backend, ClaudeSession, Draft, OpencodeSession, PiSession, SourceKind, Store,
+};
 use draftmux_ui::assets::QUOTE_ICON;
 use draftmux_ui::shadow;
 use draftmux_ui::theme::{self, Palette};
@@ -622,6 +624,7 @@ impl ChatHost for DraftHost {
                 }
                 Backend::Claude(_) => chat_model::Backend::Claude,
                 Backend::Agy(_) => chat_model::Backend::Agy,
+                Backend::Opencode(_) => chat_model::Backend::Opencode,
             };
             let (agent, events, records) = match &draft.meta.backend {
                 Backend::Pi(pi) => {
@@ -647,6 +650,16 @@ impl ChatHost for DraftHost {
                     let program = cx.background_executor().spawn(check).await?;
                     let (agent, events, records) = agy_agent(&draft, agy, &env, program)?;
                     (agent, events, Some(records.map(Record::Agy).boxed()))
+                }
+                Backend::Opencode(opencode) => {
+                    // Runs opencode to find version 2, so off the UI thread.
+                    let find = {
+                        let env = env.clone();
+                        async move { crate::opencode::program(env.vars()) }
+                    };
+                    let program = cx.background_executor().spawn(find).await?;
+                    let (agent, events) = opencode_agent(&draft, opencode, &env, program)?;
+                    (agent, events, None)
                 }
             };
             let tasks = records
@@ -679,6 +692,7 @@ impl ChatHost for DraftHost {
         match self.draft(id).map(|draft| draft.meta.backend.clone()) {
             Some(Backend::Claude(_)) => AgentKind::Claude,
             Some(Backend::Agy(_)) => AgentKind::Agy,
+            Some(Backend::Opencode(_)) => AgentKind::Opencode,
             _ => AgentKind::Pi,
         }
     }
@@ -712,6 +726,11 @@ impl ChatHost for DraftHost {
                 profile_label(dir, std::env::home_dir().as_deref())
                     .map(|label| (label, dir.display().to_string()))
             }
+            Backend::Opencode(_) => Some((
+                "Draft only".to_owned(),
+                "OpenCode runs this draft with your opencode setup, and may edit only the draft."
+                    .to_owned(),
+            )),
         }
     }
 
@@ -725,6 +744,8 @@ impl ChatHost for DraftHost {
             Backend::Claude(_) => ("Claude Code", "pi", "Switch to Pi"),
             Backend::Pi(_) => ("pi", "Claude Code", "Switch to Claude Code"),
             Backend::Agy(_) => return None,
+            // Every opencode draft continues a session.
+            Backend::Opencode(_) => return None,
         };
         Some(SwitchOffer {
             tooltip: tooltip.into(),
@@ -760,6 +781,7 @@ impl ChatHost for DraftHost {
             let source = match source.kind {
                 SourceKind::Pi => "pi",
                 SourceKind::Claude => "Claude Code",
+                SourceKind::Opencode => "OpenCode",
             };
             let plural = if earlier == 1 { "" } else { "s" };
             items.push(Item::Notice(format!(
@@ -1100,7 +1122,41 @@ fn claude_agent(
 fn summary_message(draft: &Draft) -> Option<String> {
     let summary = draft.meta.summary.as_deref()?;
     let source = draft.meta.source.as_ref()?;
-    Some(draftmux_agent::summary_message(summary, &source.path))
+    // An opencode session is no file the agent could read.
+    let transcript = (source.kind != SourceKind::Opencode).then_some(source.path.as_path());
+    Some(draftmux_agent::summary_message(summary, transcript))
+}
+
+fn opencode_agent(
+    draft: &Draft,
+    session: &OpencodeSession,
+    env: &ShellEnv,
+    program: PathBuf,
+) -> Result<(Arc<dyn Agent>, Events), String> {
+    let cwd = draft.meta.cwd.clone();
+    let spec = draftmux_opencode_rpc::LaunchSpec {
+        command: crate::opencode::command_factory(program, env.vars().to_vec(), cwd.clone()),
+        session: session.session_id.clone(),
+        // Set by `OpencodeAgent::new`.
+        permissions: Vec::new(),
+        archived: true,
+    };
+    let config = draftmux_opencode_rpc::Config {
+        idle_timeout: IDLE_TIMEOUT,
+        request_timeout: REQUEST_TIMEOUT,
+        ..Default::default()
+    };
+    let context = draftmux_opencode_rpc::DraftContext {
+        draft_path: draft.draft_path(),
+        directory: cwd,
+        instructions: draft.meta.settings.instructions.clone().unwrap_or_default(),
+        target: Box::new(target_syntax(draft)),
+        summary: summary_message(draft),
+    };
+    let (agent, events) = draftmux_opencode_rpc::OpencodeAgent::new(spec, config, context)?;
+    let agent = Arc::new(agent);
+    crate::opencode::register(&draft.id, &agent);
+    Ok((agent, events))
 }
 
 /// Reads `draft`'s target from its `meta.json`, which the app keeps

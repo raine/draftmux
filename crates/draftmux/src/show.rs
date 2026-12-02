@@ -16,7 +16,11 @@ use serde::Serialize;
 
 /// Print a draft's text as the app last saved it.
 #[derive(clap::Args, Debug)]
-#[command(group(ArgGroup::new("draft").required(true).args(["id", "source"])))]
+#[command(group(
+    ArgGroup::new("draft")
+        .required(true)
+        .args(["id", "source", "opencode_session"])
+))]
 pub struct Args {
     /// Draft ID, as printed by `draftmux open`.
     id: Option<String>,
@@ -24,6 +28,11 @@ pub struct Args {
     /// open`. If several drafts match, the most recently active one is shown.
     #[arg(long, value_name = "SESSION_FILE")]
     source: Option<PathBuf>,
+    /// opencode session the draft was handed off from, as passed to
+    /// `draftmux open --opencode-session`. If several drafts match, the most
+    /// recently active one is shown.
+    #[arg(long, value_name = "ID")]
+    opencode_session: Option<String>,
     /// Print the absolute path of the live draft.md instead of its text.
     #[arg(long, conflicts_with = "json")]
     path: bool,
@@ -31,6 +40,16 @@ pub struct Args {
     /// JSON.
     #[arg(long)]
     json: bool,
+}
+
+impl Args {
+    fn lookup(&self) -> crate::show::Lookup<'_> {
+        crate::show::Lookup::new(
+            self.id.as_deref(),
+            self.source.as_deref(),
+            self.opencode_session.as_deref(),
+        )
+    }
 }
 
 #[derive(Serialize)]
@@ -61,7 +80,7 @@ pub fn main(args: Args) -> Result<()> {
 }
 
 fn run(args: &Args, store: &Store, out: &mut impl Write, err: &mut impl Write) -> Result<()> {
-    let mut draft = resolve(args.id.as_deref(), args.source.as_deref(), store, err)?;
+    let mut draft = resolve(args.lookup(), store, err)?;
     let path = draft.draft_path();
     let output = if args.path {
         crate::drafts::convert_mrkdwn(store, &mut draft)?;
@@ -100,40 +119,67 @@ fn run(args: &Args, store: &Store, out: &mut impl Write, err: &mut impl Write) -
     crate::write_output(out, output.as_bytes())
 }
 
-/// The draft with `id`, else the most recently active draft from the session
-/// file `source`, reporting the others on `err`.
-pub(crate) fn resolve(
-    id: Option<&str>,
-    source: Option<&Path>,
-    store: &Store,
-    err: &mut impl Write,
-) -> Result<Draft> {
-    let Some(source) = source else {
-        let id = id.expect("clap requires an id or --source");
-        return match crate::drafts::load(store, id)? {
-            draft if draft.meta.is_sample() => Err(anyhow!("no draft with id {id}")),
-            draft => Ok(draft),
-        };
-    };
+/// Which draft a command reads: by ID, or the most recently active one
+/// handed off from a session.
+pub(crate) enum Lookup<'a> {
+    Id(&'a str),
+    /// A session file, as passed to `open`.
+    File(&'a Path),
+    /// An opencode session's ID.
+    Opencode(&'a str),
+}
 
+impl<'a> Lookup<'a> {
+    /// From the arguments clap requires exactly one of.
+    pub fn new(id: Option<&'a str>, file: Option<&'a Path>, opencode: Option<&'a str>) -> Self {
+        match (id, file, opencode) {
+            (_, Some(file), _) => Lookup::File(file),
+            (_, _, Some(session)) => Lookup::Opencode(session),
+            (Some(id), _, _) => Lookup::Id(id),
+            (None, None, None) => unreachable!("clap requires an id or a source"),
+        }
+    }
+}
+
+/// The draft `lookup` names: for a session, the most recently active draft
+/// from it, reporting the others on `err`.
+pub(crate) fn resolve(lookup: Lookup, store: &Store, err: &mut impl Write) -> Result<Draft> {
     // `open` records the source as an absolute path without resolving
     // symlinks; normalize the same way so a relative argument still matches.
-    let source =
-        &std::path::absolute(source).with_context(|| format!("resolving {}", source.display()))?;
+    let (file, session) = match lookup {
+        Lookup::Id(id) => {
+            return match crate::drafts::load(store, id)? {
+                draft if draft.meta.is_sample() => Err(anyhow!("no draft with id {id}")),
+                draft => Ok(draft),
+            };
+        }
+        Lookup::File(source) => (
+            Some(
+                std::path::absolute(source)
+                    .with_context(|| format!("resolving {}", source.display()))?,
+            ),
+            None,
+        ),
+        Lookup::Opencode(session) => (None, Some(session)),
+    };
     let scan = store.scan()?;
     scan.report_errors(err)?;
     // The scan is sorted by activity, newest first, and includes archived
     // drafts.
     let mut matches = scan.drafts.into_iter().filter(|draft| {
-        draft
-            .meta
-            .source
-            .as_ref()
-            .is_some_and(|s| s.path == *source)
+        draft.meta.source.as_ref().is_some_and(|s| match &file {
+            Some(file) => s.session_id.is_none() && s.path == *file,
+            None => s.session_id.as_deref() == session,
+        })
     });
-    let draft = matches
-        .next()
-        .ok_or_else(|| anyhow!("no draft from source {}", source.display()))?;
+    let missing = || match (&file, session) {
+        (Some(file), _) => anyhow!("no draft from source {}", file.display()),
+        (None, session) => anyhow!(
+            "no draft from opencode session {}",
+            session.unwrap_or_default()
+        ),
+    };
+    let draft = matches.next().ok_or_else(missing)?;
     let others: Vec<Draft> = matches.collect();
     if !others.is_empty() {
         writeln!(
@@ -202,6 +248,7 @@ mod tests {
                     // As `open` records it: absolute, which on Windows
                     // adds the current drive.
                     path: std::path::absolute(source).unwrap(),
+                    session_id: None,
                 }),
                 cwd: "/tmp/repo".into(),
                 backend: draftmux_storage::Backend::pi("/tmp/.pi/agent"),
@@ -476,5 +523,45 @@ mod tests {
         assert!(parse(&["id", "--source", "/s/a.jsonl"]).is_err());
         assert!(parse(&["id", "--path", "--json"]).is_err());
         assert!(parse(&["id", "--json"]).is_ok());
+    }
+
+    #[test]
+    fn opencode_session_finds_drafts_handed_off_from_it() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        let opencode = |session: &str, text: &str| {
+            let draft = store
+                .create(NewDraft {
+                    target: Target::Github,
+                    title: String::new(),
+                    source: Some(Source::opencode(session)),
+                    cwd: "/tmp/repo".into(),
+                    backend: draftmux_storage::Backend::Opencode(
+                        draftmux_storage::OpencodeSession {
+                            session_id: format!("{session}fork"),
+                            fork: None,
+                            model: None,
+                        },
+                    ),
+                    note: None,
+                    summary: None,
+                    settings: Default::default(),
+                    text: String::new(),
+                    file: None,
+                })
+                .unwrap();
+            store.save_text(&draft.id, text).unwrap();
+        };
+        opencode("ses_a", "from a");
+        opencode("ses_b", "from b");
+        create(&store, "Pi", "/s/a.jsonl", "from pi", 0);
+
+        let output = show(&store, &["--opencode-session", "ses_b"]);
+        output.result.unwrap();
+        assert_eq!(output.out, "from b");
+
+        let output = show(&store, &["--opencode-session", "ses_c"]);
+        let err = output.result.unwrap_err().to_string();
+        assert_eq!(err, "no draft from opencode session ses_c");
     }
 }

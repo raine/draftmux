@@ -21,8 +21,14 @@
 //! carries. The session is deleted with `agy conversations clean` after the
 //! call.
 //!
-//! Every agent loads its session before it takes the prompt, so the agent can
-//! start ahead of the call ([`Warm`]) and wait for its prompt. A call takes it only
+//! opencode: each call asks the server to answer from the draft's session
+//! without adding to it, on the chat's server when the chat has the draft's
+//! agent, else on a server of its own ([`draftmux_opencode_rpc::generate`]).
+//! opencode applies no tools to the answer and sends it in one piece.
+//!
+//! pi, Claude Code and Antigravity load their session before they take the
+//! prompt, so the agent can start ahead of the call ([`Warm`]) and wait for
+//! its prompt. A call takes it only
 //! if it would start the same way, from an unchanged conversation file.
 //!
 //! The temporary directory is deleted once the agent has exited, so nothing
@@ -39,10 +45,11 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use draftmux_claude_rpc::{DraftSession, Oneshot};
+use draftmux_opencode_rpc::{CommandFactory, OpencodeAgent};
 use draftmux_pi_rpc::ThinkingLevel;
 use draftmux_storage::{Backend as DraftBackend, Meta, Target};
 use serde::Deserialize;
@@ -188,6 +195,15 @@ pub enum Backend {
         /// The draft's hand-off summary, which the prompt carries.
         summary: Option<String>,
     },
+    Opencode {
+        /// The login shell's environment, to find opencode 2 and run it
+        /// with in the draft's directory.
+        env: Vec<(OsString, OsString)>,
+        /// The draft's session ID.
+        session: String,
+        /// The chat's agent for the draft, whose server takes the call.
+        live: Option<Arc<OpencodeAgent>>,
+    },
 }
 
 /// What a call is about: the selection in the editor's current text.
@@ -311,6 +327,7 @@ impl Warm {
                 let command = oneshot(program, cwd, env, session, config).command(temp.path())?;
                 (Agent::Claude, command)
             }
+            Backend::Opencode { .. } => return Err("opencode has no agent to start ahead".into()),
         };
         Ok(Self {
             key,
@@ -406,6 +423,9 @@ pub fn prestart(
     config: &SelectionConfig,
     temp_parent: &Path,
 ) -> Result<(), String> {
+    if let Backend::Opencode { .. } = backend {
+        return Ok(());
+    }
     let key = key(&backend, cwd, config)?;
     let unfit = {
         let mut held = slot.lock().unwrap_or_else(PoisonError::into_inner);
@@ -452,6 +472,9 @@ fn key(backend: &Backend, cwd: &Path, config: &SelectionConfig) -> Result<String
             (Agent::Claude, oneshot.conversation()?)
         }
         Backend::Agy { .. } => (Agent::Agy, None),
+        Backend::Opencode { session, .. } => {
+            return Ok(format!("{:?} {session}", Agent::Opencode));
+        }
     };
     let state = conversation.as_ref().map(|path| {
         let meta = std::fs::metadata(path).ok();
@@ -510,6 +533,9 @@ fn run_with_usage(
     mut preview: impl FnMut(Vec<String>),
 ) -> Result<Vec<String>, String> {
     let prompt = prompt(request, config.alternatives)?;
+    if let Backend::Opencode { env, session, live } = backend {
+        return run_opencode(env, session, live, prompt, request, config, cancel);
+    }
     let key = key(&backend, &request.cwd, config)?;
     let summary = match &backend {
         Backend::Agy { summary, .. } => summary.clone(),
@@ -528,7 +554,7 @@ fn run_with_usage(
         ..
     } = warm;
     let input = match agent {
-        Agent::Pi => prompt,
+        Agent::Pi | Agent::Opencode => prompt,
         Agent::Claude => Oneshot::input(&prompt),
         Agent::Agy => with_summary(prompt, summary.as_deref()),
     };
@@ -595,6 +621,77 @@ fn run_with_usage(
     result
 }
 
+/// [`run`] on opencode: `prompt` answered from `session` on `live`'s
+/// server, else on a server started for the call with `env`. Cancelling
+/// returns at once; the answer, when it comes, is dropped, and a server
+/// started for the call stops then.
+fn run_opencode(
+    env: Vec<(OsString, OsString)>,
+    session: String,
+    live: Option<Arc<OpencodeAgent>>,
+    prompt: String,
+    request: &Request,
+    config: &SelectionConfig,
+    cancel: &AtomicBool,
+) -> Result<Vec<String>, String> {
+    let name = Agent::Opencode.name();
+    let on_live = live.is_some();
+    let command: Option<CommandFactory> = match live {
+        Some(_) => None,
+        None => {
+            let program = crate::opencode::program(&env)?;
+            let cwd = request.cwd.clone();
+            Some(crate::opencode::command_factory(program, env, cwd))
+        }
+    };
+    let sent = Instant::now();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("opencode-selection".into())
+        .spawn(move || {
+            let answer = match (live, command) {
+                (Some(agent), _) => futures::executor::block_on(agent.generate(prompt, TIMEOUT))
+                    .map_err(|err| err.to_string()),
+                (None, Some(command)) => {
+                    draftmux_opencode_rpc::generate(&command, &session, &prompt, TIMEOUT)
+                        .map_err(|err| err.to_string())
+                }
+                (None, None) => unreachable!(),
+            };
+            let _ = tx.send(answer);
+        })
+        .map_err(|err| format!("Couldn't start the {name} call: {err}"))?;
+    let answer = loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(format!("{name} was cancelled"));
+        }
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(answer) => break answer,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                break Err(format!("{name}'s selection call stopped without an answer"));
+            }
+        }
+    };
+    eprintln!(
+        "{} draftmux: selection call on {name} {} in {:.1?}{}",
+        crate::diagnostics::timestamp(),
+        if on_live {
+            "on the chat's server"
+        } else {
+            "on a server of its own"
+        },
+        sent.elapsed(),
+        match &answer {
+            Ok(_) => String::new(),
+            Err(err) => format!(": {err}"),
+        },
+    );
+    let options =
+        Stream::new(Agent::Opencode, request.format(config.alternatives)).parse(&answer?)?;
+    Ok(options.iter().map(|option| request.fit(option)).collect())
+}
+
 /// The model and thinking a call on `agent` asked for. Without a model of
 /// its own a call continues on the session's; without a thinking level pi
 /// restores the session's and Claude Code uses the model's default.
@@ -604,7 +701,7 @@ fn settings(agent: Agent, config: &SelectionConfig) -> String {
         (Some(effort), _, _) => format!("effort {effort}"),
         (None, Some(thinking), _) => format!("thinking {}", thinking.as_str()),
         (None, None, Agent::Pi) => "thinking of the session".to_owned(),
-        (None, None, Agent::Claude) => "default effort".to_owned(),
+        (None, None, Agent::Claude | Agent::Opencode) => "default effort".to_owned(),
         (None, None, Agent::Agy) => "default thinking".to_owned(),
     };
     format!("model {model}, {thinking}")
@@ -2078,5 +2175,158 @@ exit {status}
             }
         }
         files
+    }
+
+    /// Runs a selection call on opencode, without a chat agent, through the
+    /// fake server answering `generate` with `reply`. Returns the result and
+    /// the requests the server got.
+    #[cfg(unix)]
+    fn opencode_call(request: &Request, reply: &str) -> (Result<Vec<String>, String>, String) {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        // `--version` answers as opencode 2; anything else is the server.
+        let wrapper = tmp.path().join("opencode");
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 'opencode v2.4.3'; exit 0; }}\nexec '{}' \"$@\"\n",
+                crate::opencode::fake_server().display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        let script = tmp.path().join("script");
+        let answer = serde_json::json!({"data": {"text": reply}});
+        fs::write(
+            &script,
+            format!("> POST /api/session/ses_d/generate\n< 200 {answer}\n"),
+        )
+        .unwrap();
+        let record = tmp.path().join("record");
+        let env = vec![
+            (
+                OsString::from("DRAFTMUX_OPENCODE"),
+                wrapper.into_os_string(),
+            ),
+            ("FAKE_OPENCODE_SCRIPT".into(), script.into_os_string()),
+            (
+                "FAKE_OPENCODE_RECORD".into(),
+                record.clone().into_os_string(),
+            ),
+        ];
+        let backend = Backend::Opencode {
+            env,
+            session: "ses_d".into(),
+            live: None,
+        };
+        let request = Request {
+            cwd: tmp.path().to_owned(),
+            ..request.clone()
+        };
+        let config = SelectionConfig::default();
+        let result = run(
+            backend,
+            &request,
+            &config,
+            tmp.path(),
+            None,
+            &AtomicBool::new(false),
+            |_| {},
+        );
+        let requests = fs::read_to_string(record.with_extension("requests")).unwrap_or_default();
+        (result, requests)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opencode_answers_from_the_drafts_session() {
+        let request = request("Hello  world  again", " world ", Action::Alternatives);
+        let (result, requests) = opencode_call(
+            &request,
+            "```json\n{\"alternatives\": [\"there\", \"everyone\", \"there\"]}\n```",
+        );
+        assert_eq!(result.unwrap(), [" there ", " everyone "]);
+        let generate = requests
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|line| line["path"] == "/api/session/ses_d/generate")
+            .unwrap();
+        let prompt = generate["body"]["prompt"].as_str().unwrap();
+        assert!(
+            prompt.contains(START) && prompt.contains("world"),
+            "{prompt}"
+        );
+
+        let cursor = request.clone();
+        let cursor = Request {
+            range: 5..5,
+            action: Action::Continue { text: true },
+            ..cursor
+        };
+        let (result, _) = opencode_call(&cursor, "");
+        assert_eq!(result.unwrap_err(), "opencode's reply had no continuation");
+    }
+
+    /// Against a real opencode 2 server, with `HOME` and the XDG directories
+    /// in a temporary directory and the free `opencode/seaglass-alpha-free`
+    /// model, which needs no credentials. Run with `DRAFTMUX_OPENCODE` set
+    /// to opencode 2 and `--ignored`.
+    #[test]
+    #[ignore = "runs a real opencode 2 server; set DRAFTMUX_OPENCODE"]
+    fn opencode_answers_on_a_real_server() {
+        let program = std::env::var_os("DRAFTMUX_OPENCODE").expect("DRAFTMUX_OPENCODE");
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let mut env: Vec<(OsString, OsString)> = vec![
+            ("DRAFTMUX_OPENCODE".into(), program.clone()),
+            ("HOME".into(), home.clone().into()),
+            ("XDG_DATA_HOME".into(), home.join("data").into()),
+            ("XDG_CONFIG_HOME".into(), home.join("config").into()),
+            ("XDG_STATE_HOME".into(), home.join("state").into()),
+            ("XDG_CACHE_HOME".into(), home.join("cache").into()),
+        ];
+        if let Some(path) = std::env::var_os("PATH") {
+            env.push(("PATH".into(), path));
+        }
+        let factory = crate::opencode::command_factory(program.into(), env.clone(), repo.clone());
+        let model = draftmux_opencode_rpc::ModelRef {
+            provider: "opencode".into(),
+            id: "seaglass-alpha-free".into(),
+            variant: None,
+        };
+        let session = draftmux_opencode_rpc::create_session(
+            &factory,
+            &repo,
+            Some(&model),
+            true,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let request = Request {
+            cwd: repo.clone(),
+            ..request(
+                "The deploy failed because the cache was stale.",
+                "failed",
+                Action::Alternatives,
+            )
+        };
+        let result = run(
+            Backend::Opencode {
+                env,
+                session,
+                live: None,
+            },
+            &request,
+            &SelectionConfig::default(),
+            tmp.path(),
+            None,
+            &AtomicBool::new(false),
+            |_| {},
+        );
+        let options = result.unwrap();
+        eprintln!("alternatives: {options:?}");
+        assert!(!options.is_empty());
     }
 }

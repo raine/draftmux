@@ -36,7 +36,11 @@ struct JsonDraft<'a> {
     target: Target,
     status: Status,
     cwd: &'a Path,
+    /// The session file the draft was handed off from.
     source: Option<&'a Path>,
+    /// The opencode session the draft was handed off from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opencode_session: Option<&'a str>,
     updated_at: DateTime<Utc>,
     path: PathBuf,
 }
@@ -95,7 +99,17 @@ fn run(
                 target: draft.meta.target,
                 status: draft.meta.status,
                 cwd: &draft.meta.cwd,
-                source: draft.meta.source.as_ref().map(|s| s.path.as_path()),
+                source: draft
+                    .meta
+                    .source
+                    .as_ref()
+                    .filter(|s| s.session_id.is_none())
+                    .map(|s| s.path.as_path()),
+                opencode_session: draft
+                    .meta
+                    .source
+                    .as_ref()
+                    .and_then(|s| s.session_id.as_deref()),
                 updated_at: draft.meta.updated_at,
                 path: draft.draft_path(),
             })
@@ -170,6 +184,7 @@ mod tests {
                 source: Some(Source {
                     kind: SourceKind::Claude,
                     path: "/s/a.jsonl".into(),
+                    session_id: None,
                 }),
                 cwd: cwd.into(),
                 backend: draftmux_storage::Backend::pi("/tmp/.pi/agent"),

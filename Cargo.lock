@@ -1496,6 +1496,7 @@ dependencies = [
  "draftmux-claude-rpc",
  "draftmux-core",
  "draftmux-markup-view",
+ "draftmux-opencode-rpc",
  "draftmux-pi-profiles",
  "draftmux-pi-rpc",
  "draftmux-process",

@@ -806,7 +806,7 @@ fn compaction_reports_its_start_end_and_the_size_after() {
 fn a_summary_goes_after_the_users_instructions() {
     let summary = draftmux_agent::summary_message(
         "The reviewer is Odile.",
-        Path::new("/home/u/.claude/projects/p/s.jsonl"),
+        Some(Path::new("/home/u/.claude/projects/p/s.jsonl")),
     );
     let block = instructions_block(Path::new("/d/draft.md"), "Be brief.", Some(&summary));
     let instructions = block.find("Be brief.").unwrap();

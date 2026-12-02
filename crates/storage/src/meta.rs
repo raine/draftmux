@@ -61,9 +61,10 @@ impl Meta {
     }
 
     /// Whether the draft's agent was ever sent a prompt, as far as its
-    /// session shows: a pi session file with a message, or a Claude Code or
-    /// Antigravity session with a transcript. A pi session file that can't
-    /// be read counts as started.
+    /// session shows: a pi session file with a message, a Claude Code or
+    /// Antigravity session with a transcript, or any opencode session, which
+    /// is created from its source's history or summary. A pi session file
+    /// that can't be read counts as started.
     pub fn chat_started(&self) -> bool {
         match &self.backend {
             Backend::Pi(pi) => pi.session_file.as_ref().is_some_and(|file| {
@@ -76,6 +77,7 @@ impl Meta {
             }),
             Backend::Claude(claude) => claude.transcript.is_some(),
             Backend::Agy(agy) => agy.transcript.is_some(),
+            Backend::Opencode(_) => true,
         }
     }
 
@@ -88,17 +90,21 @@ impl Meta {
     pub fn pi(&self) -> Option<&PiSession> {
         match &self.backend {
             Backend::Pi(pi) => Some(pi),
-            Backend::Claude(_) | Backend::Agy(_) => None,
+            Backend::Claude(_) | Backend::Agy(_) | Backend::Opencode(_) => None,
         }
     }
 
     /// Errors for a descriptor [`MetaFile`] would reject, so the store
     /// never writes one it couldn't read back.
     pub(crate) fn validate(&self) -> Result<(), String> {
+        if let Some(source) = &self.source {
+            source.validate()?;
+        }
         let claude = match &self.backend {
             Backend::Pi(_) => return Ok(()),
             Backend::Agy(agy) => return self.validate_agy(agy),
             Backend::Claude(claude) => claude,
+            Backend::Opencode(opencode) => return self.validate_opencode(opencode),
         };
         if self.settings.selection_model.is_some() {
             return Err("a Claude draft has a pi selection_model".into());
@@ -159,6 +165,54 @@ impl Meta {
         }
         Ok(())
     }
+
+    fn validate_opencode(&self, opencode: &OpencodeSession) -> Result<(), String> {
+        if self.settings.selection_model.is_some() {
+            return Err("an opencode draft has a pi selection_model".into());
+        }
+        if !is_opencode_session_id(&opencode.session_id) {
+            return Err(format!(
+                "{:?} is not an opencode session ID",
+                opencode.session_id
+            ));
+        }
+        if let Some(fork) = &opencode.fork {
+            if !is_opencode_session_id(&fork.source_session_id) {
+                return Err(format!(
+                    "{:?} is not an opencode session ID",
+                    fork.source_session_id
+                ));
+            }
+            if fork.source_session_id == opencode.session_id {
+                return Err("an opencode draft's session is its fork source".into());
+            }
+            if fork
+                .boundary
+                .as_ref()
+                .is_some_and(|boundary| boundary.message.is_empty())
+            {
+                return Err("an opencode fork boundary has no message".into());
+            }
+        }
+        if let Some(model) = &opencode.model
+            && (model.provider.is_empty() || model.id.is_empty())
+        {
+            return Err("an opencode model lacks its provider or ID".into());
+        }
+        // An opencode draft forks or summarizes an opencode session.
+        match &self.source {
+            Some(source) if source.kind == SourceKind::Opencode => Ok(()),
+            Some(_) => Err("an opencode draft's source isn't an opencode session".into()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Whether `id` is shaped like opencode's session IDs (`ses_…`), which its
+/// API requires.
+pub fn is_opencode_session_id(id: &str) -> bool {
+    id.strip_prefix("ses_")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// The agent a draft runs on (see [`Meta::backend`]).
@@ -167,6 +221,7 @@ pub enum Backend {
     Pi(PiSession),
     Claude(ClaudeSession),
     Agy(AgySession),
+    Opencode(OpencodeSession),
 }
 
 impl Backend {
@@ -264,6 +319,61 @@ pub struct ClaudeFork {
     pub boundary: Uuid,
 }
 
+/// A draft's opencode 2 session, a row in opencode's database rather than a
+/// file. Stored under `backend` like [`ClaudeSession`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpencodeSession {
+    /// The session's ID (`ses_…`).
+    pub session_id: String,
+    /// The opencode session the draft's session forks; none for a session
+    /// of its own, such as one started from a summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<OpencodeFork>,
+    /// The model the session was created on, with its variant. The session
+    /// keeps its own, which a model switch in the chat changes; none uses
+    /// opencode's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<OpencodeModel>,
+}
+
+/// Where a draft's opencode session forked its source (see
+/// [`OpencodeSession::fork`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpencodeFork {
+    /// The source session's ID.
+    pub source_session_id: String,
+    /// The last message of the source the fork copied, when opencode
+    /// reported it. The conversation up to it is the source's, after it the
+    /// draft's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<OpencodeBoundary>,
+}
+
+/// See [`OpencodeFork::boundary`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpencodeBoundary {
+    /// The message's ID.
+    pub message: String,
+    /// The copy ends before `message` rather than with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before: bool,
+}
+
+/// An opencode model (see [`OpencodeSession::model`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpencodeModel {
+    pub provider: String,
+    pub id: String,
+    /// The model's variant, its thinking setting; none is the model's
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+}
+
 /// The `backend` value of `meta.json`. Pi has no variant: a draft without
 /// `backend` is a Pi draft.
 #[derive(Serialize, Deserialize)]
@@ -271,6 +381,7 @@ pub struct ClaudeFork {
 enum BackendFile {
     Claude(ClaudeSession),
     Agy(AgySession),
+    Opencode(OpencodeSession),
 }
 
 /// `meta.json` as stored. The `pi_*` and `backend` keys read as present even
@@ -341,12 +452,16 @@ impl TryFrom<MetaFile> for Meta {
             }),
             (None, _, None) => return Err("missing field `pi_agent_dir`".into()),
             (Some(BackendFile::Claude(claude)), None, None) => Backend::Claude(claude),
+            (Some(BackendFile::Opencode(opencode)), None, None) => Backend::Opencode(opencode),
             (Some(BackendFile::Claude(_)), _, _) => {
                 return Err("a Claude draft has pi_session_file or pi_agent_dir".into());
             }
             (Some(BackendFile::Agy(agy)), None, None) => Backend::Agy(agy),
             (Some(BackendFile::Agy(_)), _, _) => {
                 return Err("an Antigravity draft has pi_session_file or pi_agent_dir".into());
+            }
+            (Some(BackendFile::Opencode(_)), _, _) => {
+                return Err("an opencode draft has pi_session_file or pi_agent_dir".into());
             }
         };
         let meta = Meta {
@@ -377,6 +492,7 @@ impl From<Meta> for MetaFile {
             Backend::Pi(pi) => (None, Some(pi.session_file), Some(pi.agent_dir)),
             Backend::Claude(claude) => (Some(BackendFile::Claude(claude)), None, None),
             Backend::Agy(agy) => (Some(BackendFile::Agy(agy)), None, None),
+            Backend::Opencode(opencode) => (Some(BackendFile::Opencode(opencode)), None, None),
         };
         MetaFile {
             target: meta.target,
@@ -528,11 +644,61 @@ pub struct LinkedFile {
     pub sha256: String,
 }
 
-/// The session the draft was handed off from.
+/// The session the draft was handed off from: a session file, or an
+/// opencode session, which opencode keeps in its database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     pub kind: SourceKind,
+    /// The pi session file or Claude Code transcript, absolute; empty for
+    /// an opencode session.
+    #[serde(default, skip_serializing_if = "is_empty_path")]
     pub path: PathBuf,
+    /// The opencode session's ID; none for a session file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}
+
+impl Source {
+    /// A pi session file or Claude Code transcript.
+    pub fn file(kind: SourceKind, path: impl Into<PathBuf>) -> Self {
+        Self {
+            kind,
+            path: path.into(),
+            session_id: None,
+        }
+    }
+
+    /// The opencode session `id`.
+    pub fn opencode(id: impl Into<String>) -> Self {
+        Self {
+            kind: SourceKind::Opencode,
+            path: PathBuf::new(),
+            session_id: Some(id.into()),
+        }
+    }
+
+    /// An opencode source names a session and no file, any other a file
+    /// and no session.
+    fn validate(&self) -> Result<(), String> {
+        match (self.kind, &self.session_id) {
+            (SourceKind::Opencode, Some(id)) if self.path.as_os_str().is_empty() => {
+                if is_opencode_session_id(id) {
+                    Ok(())
+                } else {
+                    Err(format!("{id:?} is not an opencode session ID"))
+                }
+            }
+            (SourceKind::Opencode, _) => {
+                Err("an opencode source needs a session_id and no path".into())
+            }
+            (_, None) if !self.path.as_os_str().is_empty() => Ok(()),
+            (_, _) => Err("a session file source needs a path and no session_id".into()),
+        }
+    }
+}
+
+fn is_empty_path(path: &std::path::Path) -> bool {
+    path.as_os_str().is_empty()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -540,6 +706,7 @@ pub struct Source {
 pub enum SourceKind {
     Pi,
     Claude,
+    Opencode,
 }
 
 #[cfg(test)]
@@ -886,6 +1053,195 @@ mod tests {
         assert_eq!(parse(value).unwrap_err(), "missing field `pi_agent_dir`");
     }
 
+    const OPENCODE_FIXTURE: &str = r#"{
+  "target": "slack",
+  "status": "active",
+  "title": "",
+  "source": {
+    "kind": "opencode",
+    "session_id": "ses_dcc7c7678ffe1Alneq2D7qFJEp"
+  },
+  "cwd": "/Users/me/code/app",
+  "backend": {
+    "kind": "opencode",
+    "session_id": "ses_1d0f3e2b9ffeQ1x2y3z4w5v6u7",
+    "fork": {
+      "source_session_id": "ses_dcc7c7678ffe1Alneq2D7qFJEp",
+      "boundary": {
+        "message": "msg_23383298dffe01AbCdEfGhIj",
+        "before": true
+      }
+    },
+    "model": {
+      "provider": "opencode",
+      "id": "seaglass-alpha-free",
+      "variant": "high"
+    }
+  },
+  "first_draft_pending": true,
+  "settings": {
+    "context_files": true
+  },
+  "created_at": "2026-12-01T10:00:00Z",
+  "updated_at": "2026-12-01T10:00:00Z"
+}"#;
+
+    fn opencode_value() -> serde_json::Value {
+        serde_json::from_str(OPENCODE_FIXTURE).unwrap()
+    }
+
+    #[test]
+    fn opencode_session_round_trips_without_pi_keys() {
+        let meta: Meta = serde_json::from_str(OPENCODE_FIXTURE).unwrap();
+        let Backend::Opencode(opencode) = &meta.backend else {
+            panic!("not opencode: {:?}", meta.backend);
+        };
+        assert_eq!(opencode.session_id, "ses_1d0f3e2b9ffeQ1x2y3z4w5v6u7");
+        let fork = opencode.fork.as_ref().unwrap();
+        assert_eq!(fork.source_session_id, "ses_dcc7c7678ffe1Alneq2D7qFJEp");
+        assert!(fork.boundary.as_ref().unwrap().before);
+        assert_eq!(
+            opencode.model.as_ref().unwrap().variant.as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            meta.source,
+            Some(Source::opencode("ses_dcc7c7678ffe1Alneq2D7qFJEp"))
+        );
+        assert!(meta.pi().is_none() && !meta.is_sample() && meta.chat_started());
+        assert_eq!(
+            serde_json::to_string_pretty(&meta).unwrap(),
+            OPENCODE_FIXTURE
+        );
+
+        // A session started from a summary: no fork, on opencode's default
+        // model, and a boundary through its message.
+        let mut value = opencode_value();
+        let backend = value["backend"].as_object_mut().unwrap();
+        backend.remove("model");
+        backend["fork"]["boundary"]
+            .as_object_mut()
+            .unwrap()
+            .remove("before");
+        let meta = parse(value.clone()).unwrap();
+        let Backend::Opencode(opencode) = &meta.backend else {
+            panic!("not opencode");
+        };
+        assert_eq!(opencode.model, None);
+        assert!(
+            !opencode
+                .fork
+                .as_ref()
+                .unwrap()
+                .boundary
+                .as_ref()
+                .unwrap()
+                .before
+        );
+        assert_eq!(serde_json::to_value(&meta).unwrap(), value);
+        value["backend"].as_object_mut().unwrap().remove("fork");
+        let meta = parse(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&meta).unwrap(), value);
+    }
+
+    #[test]
+    fn rejects_inconsistent_opencode_descriptors() {
+        type Edit = fn(&mut serde_json::Value);
+        let cases: &[(&str, Edit)] = &[
+            ("unknown opencode field", |v| {
+                v["backend"]["directory"] = "/tmp".into()
+            }),
+            ("opencode with a pi profile", |v| {
+                v["pi_agent_dir"] = "/Users/me/.pi/agent".into();
+            }),
+            ("opencode with a null pi session", |v| {
+                v["pi_session_file"] = serde_json::Value::Null;
+            }),
+            ("opencode with a pi selection model", |v| {
+                v["settings"]["selection_model"] = serde_json::json!({
+                    "provider": "anthropic",
+                    "model_id": "claude-haiku-5-5",
+                    "thinking": "low"
+                });
+            }),
+            ("missing session id", |v| {
+                v["backend"].as_object_mut().unwrap().remove("session_id");
+            }),
+            ("session id without prefix", |v| {
+                v["backend"]["session_id"] = "1d0f3e2b9ffe".into()
+            }),
+            ("session id with a path", |v| {
+                v["backend"]["session_id"] = "ses_1/../x".into()
+            }),
+            ("bare prefix", |v| {
+                v["backend"]["session_id"] = "ses_".into()
+            }),
+            ("fork of itself", |v| {
+                v["backend"]["fork"]["source_session_id"] = v["backend"]["session_id"].clone()
+            }),
+            ("bad fork source", |v| {
+                v["backend"]["fork"]["source_session_id"] = "main".into()
+            }),
+            ("unknown fork field", |v| {
+                v["backend"]["fork"]["directory"] = "/tmp".into()
+            }),
+            ("boundary without message", |v| {
+                v["backend"]["fork"]["boundary"] = serde_json::json!({"before": true})
+            }),
+            ("empty boundary message", |v| {
+                v["backend"]["fork"]["boundary"]["message"] = "".into()
+            }),
+            ("unknown boundary field", |v| {
+                v["backend"]["fork"]["boundary"]["type"] = "before".into()
+            }),
+            ("model without provider", |v| {
+                v["backend"]["model"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("provider");
+            }),
+            ("empty model id", |v| {
+                v["backend"]["model"]["id"] = "".into()
+            }),
+            ("model in pi's shape", |v| {
+                v["backend"]["model"] = serde_json::json!({
+                    "provider": "opencode",
+                    "model_id": "seaglass",
+                    "thinking": "low"
+                })
+            }),
+            (
+                "source from a file",
+                |v| v["source"] = serde_json::json!({"kind": "claude", "path": "/s/a.jsonl"}),
+            ),
+            ("opencode source with a path", |v| {
+                v["source"]["path"] = "/s/a.jsonl".into()
+            }),
+            ("opencode source without a session", |v| {
+                v["source"].as_object_mut().unwrap().remove("session_id");
+            }),
+            ("opencode source with a bad session", |v| {
+                v["source"]["session_id"] = "abc".into()
+            }),
+            ("opencode draft without backend", |v| {
+                v.as_object_mut().unwrap().remove("backend");
+            }),
+        ];
+        for (name, edit) in cases {
+            let mut value = opencode_value();
+            edit(&mut value);
+            assert!(parse(value).is_err(), "{name} accepted");
+        }
+
+        // A session file source with an opencode session.
+        let mut value = claude_value();
+        value["source"]["session_id"] = "ses_dcc7c7678ffe".into();
+        assert!(parse(value).is_err());
+        let mut value = claude_value();
+        value["source"].as_object_mut().unwrap().remove("path");
+        assert!(parse(value).is_err());
+    }
+
     /// `Meta` as builds before other backends read it: `pi_agent_dir` is
     /// required and unknown keys are ignored.
     #[derive(Deserialize)]
@@ -970,14 +1326,16 @@ mod tests {
     }
 
     #[test]
-    fn older_builds_reject_claude_drafts_and_read_pi_ones() {
-        let err = serde_json::from_str::<PiOnlyMeta>(CLAUDE_FIXTURE)
-            .err()
-            .expect("an older build read a Claude draft");
-        assert!(
-            err.to_string().contains("missing field `pi_agent_dir`"),
-            "{err}"
-        );
+    fn older_builds_reject_claude_and_opencode_drafts_and_read_pi_ones() {
+        for fixture in [CLAUDE_FIXTURE, OPENCODE_FIXTURE] {
+            let err = serde_json::from_str::<PiOnlyMeta>(fixture)
+                .err()
+                .expect("an older build read a Claude or opencode draft");
+            assert!(
+                err.to_string().contains("missing field `pi_agent_dir`"),
+                "{err}"
+            );
+        }
 
         let meta: Meta = serde_json::from_str(FIXTURE).unwrap();
         let old: PiOnlyMeta = serde_json::from_str(&serde_json::to_string(&meta).unwrap()).unwrap();

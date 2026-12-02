@@ -554,6 +554,7 @@ mod tests {
             source: Some(Source {
                 kind: SourceKind::Pi,
                 path: "/tmp/source session.jsonl".into(),
+                session_id: None,
             }),
             cwd: "/tmp/repo".into(),
             backend: Backend::pi("/tmp/.pi/agent"),

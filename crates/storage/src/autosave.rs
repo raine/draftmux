@@ -177,6 +177,7 @@ mod tests {
                 source: Some(Source {
                     kind: SourceKind::Claude,
                     path: "/tmp/s.jsonl".into(),
+                    session_id: None,
                 }),
                 cwd: "/tmp".into(),
                 backend: crate::Backend::pi("/tmp/.pi/agent"),

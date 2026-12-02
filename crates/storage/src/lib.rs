@@ -23,6 +23,7 @@ pub use history::{Edit, History};
 pub use linked::{FileSave, FileState, sha256};
 pub use meta::{
     AgySession, Backend, ClaudeFork, ClaudeSession, DraftSettings, LinkedFile, Meta, ModelChoice,
-    PiSession, Source, SourceKind, Status, Syntax, Target,
+    OpencodeBoundary, OpencodeFork, OpencodeModel, OpencodeSession, PiSession, Source, SourceKind,
+    Status, Syntax, Target, is_opencode_session_id,
 };
 pub use store::{DATA_DIR_VAR, Draft, NewDraft, Scan, Store, by_activity, data_dir};

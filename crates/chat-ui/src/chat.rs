@@ -35,8 +35,8 @@ use draftmux_core::drafts::tilde;
 use draftmux_markup_view::{self as markup_view, MarkupStyle, SelectBody};
 use draftmux_ui::activity::{WAVE_PERIOD, WAVE_STAGGER, spinner, wave};
 use draftmux_ui::assets::{
-    CHEVRON_ICON, CLAUDE_CODE_ICON, CLOSE_ICON, PI_ICON, QUOTE_ICON, SEND_ICON, STOP_ICON,
-    TOOL_BASH_ICON, TOOL_EDIT_ICON, TOOL_OTHER_ICON, TOOL_READ_ICON, TOOL_WRITE_ICON,
+    CHEVRON_ICON, CLOSE_ICON, QUOTE_ICON, SEND_ICON, STOP_ICON, TOOL_BASH_ICON, TOOL_EDIT_ICON,
+    TOOL_OTHER_ICON, TOOL_READ_ICON, TOOL_WRITE_ICON,
 };
 use draftmux_ui::bounce::{Bounce, ListBounce};
 use draftmux_ui::scrollbar::{ScrollbarState, Source, scrollbar};
@@ -1229,13 +1229,7 @@ impl Chat {
 
     fn header(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.session().map_or(AgentKind::Pi, |session| session.kind);
-        // The starburst's thin rays need a little more room than the pi
-        // mark's solid blocks to look the same size.
-        let icon = match kind {
-            AgentKind::Claude => Some((CLAUDE_CODE_ICON, 14.)),
-            AgentKind::Pi => Some((PI_ICON, 12.)),
-            AgentKind::Agy => None,
-        };
+        let icon = kind.icon();
         let id = self.current.as_deref();
         let switch = id.and_then(|id| self.host.switch_offer(id, cx));
         let busy = self.busy();
