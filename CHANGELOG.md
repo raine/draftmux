@@ -6,6 +6,10 @@
   Settings or passing `--backend agy`. Antigravity drafts start from a summary
   hand-off, edit only the draft, and support the model and thinking picker,
   compaction and selection actions. See the README.
+- New: Hand drafts off from opencode with `@draftmux` and polish them in
+  Draftmux. Each draft continues your conversation in an archived fork of the
+  session, and `draftmux skill install` covers opencode too. Needs opencode 2
+  or later; see the README for how Draftmux finds it.
 
 ## v0.8.0 (2026-11-27)
 
