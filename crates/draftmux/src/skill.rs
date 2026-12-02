@@ -32,8 +32,8 @@ pub struct Args {
 
 #[derive(clap::Subcommand, Debug)]
 enum Command {
-    /// Install the skill for Claude Code and pi. Never replaces an existing
-    /// skill it didn't install.
+    /// Install the skill for Claude Code, pi and opencode 2. Never replaces
+    /// an existing skill it didn't install.
     Install,
 }
 
@@ -98,9 +98,11 @@ fn install_main() -> Result<u8> {
         .unwrap_or_default();
     let profiles = detect(&home, &added);
     let claude = claude.is_dir().then_some(claude);
-    if claude.is_none() && profiles.is_empty() {
+    let opencode = opencode_dirs(&home);
+    if claude.is_none() && profiles.is_empty() && opencode.is_none() {
         anyhow::bail!(
-            "found no Claude Code (~/.claude) or pi (~/.pi/agent) config to install into"
+            "found no Claude Code (~/.claude), pi (~/.pi/agent) or opencode (~/.config/opencode) \
+             config to install into"
         );
     }
 
@@ -108,6 +110,7 @@ fn install_main() -> Result<u8> {
         claude.as_deref(),
         &profiles,
         &home.join(".agents").join("skills"),
+        opencode.as_ref(),
     );
     let mut failed = false;
     for Entry {
@@ -127,6 +130,7 @@ fn install_main() -> Result<u8> {
             Outcome::AgentsSkill => {
                 println!("skipped {agent}: every pi profile already loads {path}")
             }
+            Outcome::Reads => println!("{agent} reads the draftmux skill at {path}"),
             Outcome::Failed(err) => {
                 failed = true;
                 eprintln!("draftmux: installing for {agent} at {path}: {err:#}");
@@ -153,6 +157,8 @@ enum Outcome {
     Taken,
     /// pi skipped because `~/.agents/skills/draftmux` exists.
     AgentsSkill,
+    /// opencode skipped because it reads the skill at the path already.
+    Reads,
     Failed(anyhow::Error),
 }
 
@@ -163,8 +169,38 @@ enum Want<'a> {
     Link(&'a Path),
 }
 
-/// Installs the stub into `claude` (Claude Code's config dir, if it exists)
-/// and each pi profile.
+/// Where opencode 2 looks for skills of its own and Claude Code's.
+struct OpencodeDirs {
+    /// Its global config dir, whose `skills/` it reads.
+    config: PathBuf,
+    /// `~/.claude/skills`, which it reads unless told not to. Always in the
+    /// home directory, whatever `CLAUDE_CONFIG_DIR` says.
+    claude_skills: Option<PathBuf>,
+}
+
+/// opencode 2's skill directories, when its config dir exists: opencode
+/// creates it on first run.
+fn opencode_dirs(home: &Path) -> Option<OpencodeDirs> {
+    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    let config = var("OPENCODE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            var("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".config"))
+                .join("opencode")
+        });
+    let claude = var("OPENCODE_DISABLE_CLAUDE_CODE").is_none()
+        && var("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS").is_none();
+    config.is_dir().then(|| OpencodeDirs {
+        config,
+        claude_skills: claude.then(|| home.join(".claude").join("skills")),
+    })
+}
+
+/// Installs the stub into `claude` (Claude Code's config dir, if it exists),
+/// each pi profile and, for `opencode`, its config dir unless it reads the
+/// skill from Claude Code's or `~/.agents`.
 ///
 /// pi skips a skill whose real path it has already loaded, but warns about
 /// two different files with the same name. So every path install creates
@@ -173,7 +209,48 @@ enum Want<'a> {
 /// Claude Code's skill when there is one. pi reads `agents_skills`
 /// (`~/.agents/skills`) in every profile, so a `draftmux` skill there already
 /// covers pi, and Claude Code links to it instead of getting its own copy.
-fn install(claude: Option<&Path>, profiles: &[Profile], agents_skills: &Path) -> Vec<Entry> {
+/// opencode reads both `~/.claude/skills` and `~/.agents/skills`, and lists
+/// a skill found in two of its directories twice, so it gets a skill of its
+/// own, linked to Claude Code's when there is one, only when neither has it.
+fn install(
+    claude: Option<&Path>,
+    profiles: &[Profile],
+    agents_skills: &Path,
+    opencode: Option<&OpencodeDirs>,
+) -> Vec<Entry> {
+    let mut entries = install_claude_and_pi(claude, profiles, agents_skills);
+    let Some(opencode) = opencode else {
+        return entries;
+    };
+    let agents_skill = agents_skills.join(NAME);
+    let read = (opencode.claude_skills.iter().map(|dir| dir.join(NAME)))
+        .chain([agents_skill])
+        .find(|path| is_skill(path));
+    entries.push(match read {
+        Some(path) => Entry {
+            agent: "opencode".into(),
+            path,
+            outcome: Outcome::Reads,
+        },
+        None => {
+            let path = opencode.config.join("skills").join(NAME);
+            let claude_skill = claude.map(|dir| dir.join("skills").join(NAME));
+            let link = claude_skill.as_deref().filter(|path| is_skill(path));
+            Entry {
+                agent: "opencode".into(),
+                outcome: place(&path, link.map_or(Want::Stub, Want::Link)),
+                path,
+            }
+        }
+    });
+    entries
+}
+
+fn install_claude_and_pi(
+    claude: Option<&Path>,
+    profiles: &[Profile],
+    agents_skills: &Path,
+) -> Vec<Entry> {
     let mut entries = Vec::new();
     let agents_skill = agents_skills.join(NAME);
     let agents_link = (!profiles.is_empty() && fs::symlink_metadata(&agents_skill).is_ok())
@@ -379,7 +456,7 @@ mod tests {
         let profiles = [profile(home, "pi"), profile(home, "pi-work")];
         let agents = home.join(".agents/skills");
 
-        let entries = install(Some(&claude), &profiles, &agents);
+        let entries = install(Some(&claude), &profiles, &agents, None);
         assert_eq!(
             outcomes(&entries),
             [
@@ -398,7 +475,7 @@ mod tests {
             assert_eq!(fs::read_link(&link).unwrap(), claude_skill);
         }
 
-        let again = install(Some(&claude), &profiles, &agents);
+        let again = install(Some(&claude), &profiles, &agents, None);
         assert_eq!(
             outcomes(&again),
             [
@@ -413,7 +490,7 @@ mod tests {
     fn pi_alone_gets_its_own_stub() {
         let home = tempfile::tempdir().unwrap();
         let profiles = [profile(home.path(), "pi")];
-        let entries = install(None, &profiles, &home.path().join(".agents/skills"));
+        let entries = install(None, &profiles, &home.path().join(".agents/skills"), None);
         assert_eq!(outcomes(&entries), ["pi (pi): Installed"]);
         let file = profiles[0].dir.join("skills/draftmux/SKILL.md");
         assert_eq!(fs::read_to_string(file).unwrap(), STUB);
@@ -443,6 +520,7 @@ mod tests {
             Some(&claude),
             &[edited, dangling.clone()],
             &home.join(".agents/skills"),
+            None,
         );
         assert_eq!(
             outcomes(&entries),
@@ -474,7 +552,7 @@ mod tests {
         fs::write(agents.join("draftmux/SKILL.md"), "mine").unwrap();
         let profiles = [profile(home, "pi")];
 
-        let entries = install(Some(&claude), &profiles, &agents);
+        let entries = install(Some(&claude), &profiles, &agents, None);
         assert_eq!(
             outcomes(&entries),
             ["Claude Code: Installed", "pi: AgentsSkill"]
@@ -492,11 +570,11 @@ mod tests {
         let home = home.path();
         let profiles = [profile(home, "pi")];
         let agents = home.join(".agents/skills");
-        install(None, &profiles, &agents);
+        install(None, &profiles, &agents, None);
 
         let claude = home.join(".claude");
         fs::create_dir(&claude).unwrap();
-        let entries = install(Some(&claude), &profiles, &agents);
+        let entries = install(Some(&claude), &profiles, &agents, None);
         assert_eq!(
             outcomes(&entries),
             ["Claude Code: Installed", "pi (pi): Updated"]
@@ -515,7 +593,7 @@ mod tests {
         fs::create_dir_all(claude.join("skills/draftmux")).unwrap();
         let profiles = [profile(home, "pi")];
 
-        let entries = install(Some(&claude), &profiles, &home.join(".agents/skills"));
+        let entries = install(Some(&claude), &profiles, &home.join(".agents/skills"), None);
         assert_eq!(
             outcomes(&entries),
             ["Claude Code: Taken", "pi (pi): Installed"]
@@ -550,6 +628,7 @@ mod tests {
             Some(&claude),
             &[copied, extra],
             &home.join(".agents/skills"),
+            None,
         );
         assert_eq!(
             outcomes(&entries),
@@ -568,5 +647,139 @@ mod tests {
             fs::read_to_string(extra_skill.join("SKILL.md")).unwrap(),
             old
         );
+    }
+
+    fn opencode(home: &Path) -> OpencodeDirs {
+        let config = home.join(".config/opencode");
+        fs::create_dir_all(&config).unwrap();
+        OpencodeDirs {
+            config,
+            claude_skills: Some(home.join(".claude/skills")),
+        }
+    }
+
+    #[test]
+    fn opencode_reads_the_claude_code_skill() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let claude = home.join(".claude");
+        fs::create_dir(&claude).unwrap();
+        let opencode = opencode(home);
+
+        let entries = install(
+            Some(&claude),
+            &[],
+            &home.join(".agents/skills"),
+            Some(&opencode),
+        );
+        assert_eq!(
+            outcomes(&entries),
+            ["Claude Code: Installed", "opencode: Reads"]
+        );
+        assert_eq!(entries[1].path, claude.join("skills/draftmux"));
+        assert!(fs::symlink_metadata(opencode.config.join("skills")).is_err());
+    }
+
+    #[test]
+    fn opencode_reads_the_agents_skill() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let agents = home.join(".agents/skills");
+        fs::create_dir_all(agents.join("draftmux")).unwrap();
+        fs::write(agents.join("draftmux/SKILL.md"), "mine").unwrap();
+        let profiles = [profile(home, "pi")];
+
+        let entries = install(None, &profiles, &agents, Some(&opencode(home)));
+        assert_eq!(outcomes(&entries), ["pi: AgentsSkill", "opencode: Reads"]);
+        assert_eq!(entries[1].path, agents.join("draftmux"));
+    }
+
+    #[test]
+    fn opencode_gets_a_skill_where_it_reads_none() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        // Claude Code's config elsewhere, which opencode doesn't read.
+        let claude = home.join("claude-config");
+        fs::create_dir(&claude).unwrap();
+        let opencode = opencode(home);
+        let agents = home.join(".agents/skills");
+
+        let entries = install(Some(&claude), &[], &agents, Some(&opencode));
+        assert_eq!(
+            outcomes(&entries),
+            ["Claude Code: Installed", "opencode: Installed"]
+        );
+        let skill = opencode.config.join("skills/draftmux");
+        assert_eq!(
+            fs::read_link(&skill).unwrap(),
+            claude.join("skills/draftmux")
+        );
+
+        // Alone, it gets the stub.
+        let home = tempfile::tempdir().unwrap();
+        let opencode = super::OpencodeDirs {
+            claude_skills: None,
+            ..self::opencode(home.path())
+        };
+        let entries = install(None, &[], &agents, Some(&opencode));
+        assert_eq!(outcomes(&entries), ["opencode: Installed"]);
+        let file = opencode.config.join("skills/draftmux/SKILL.md");
+        assert_eq!(fs::read_to_string(file).unwrap(), STUB);
+        let again = install(None, &[], &agents, Some(&opencode));
+        assert_eq!(outcomes(&again), ["opencode: Present"]);
+    }
+
+    /// Runs the skill's session locator with only `env`, and returns the
+    /// arguments it leaves for Draftmux, or its error.
+    #[cfg(unix)]
+    fn locate(env: &[(&str, &str)]) -> Result<Vec<String>, String> {
+        let start = BODY.find("## Locate this session").unwrap();
+        let block = &BODY[start..];
+        let code = &block[block.find("```sh\n").unwrap() + 6..];
+        let code = &code[..code.find("```").unwrap()];
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{code}printf '%s\\n' \"$@\""))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        if output.status.success() {
+            Ok(stdout.lines().map(str::to_owned).collect())
+        } else {
+            Err(String::from_utf8(output.stderr).unwrap())
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_locator_names_each_agents_session() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("s.jsonl");
+        fs::write(&file, "").unwrap();
+        let file = file.to_str().unwrap();
+        let projects = home.path().join(".claude/projects/p");
+        fs::create_dir_all(&projects).unwrap();
+        fs::write(projects.join("c1.jsonl"), "").unwrap();
+        let home = home.path().to_str().unwrap();
+
+        assert_eq!(
+            locate(&[("OPENCODE_SESSION_ID", "ses_abc"), ("HOME", home)]).unwrap(),
+            ["--opencode-session", "ses_abc"]
+        );
+        assert_eq!(
+            locate(&[("PI_SESSION_ID", "x"), ("PI_SESSION_FILE", file)]).unwrap(),
+            ["--source", file]
+        );
+        assert_eq!(
+            locate(&[("CLAUDE_CODE_SESSION_ID", "c1"), ("HOME", home)]).unwrap(),
+            ["--source", &format!("{home}/.claude/projects/p/c1.jsonl")]
+        );
+        let err = locate(&[("HOME", home)]).unwrap_err();
+        assert!(err.contains("can't find this session's file"), "{err}");
+        let err = locate(&[("DRAFTMUX_DRAFT_PATH", "/d/draft.md")]).unwrap_err();
+        assert!(err.contains("already a Draftmux draft"), "{err}");
     }
 }

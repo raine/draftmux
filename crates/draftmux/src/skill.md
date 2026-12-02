@@ -18,13 +18,16 @@ draft, they either say so in the same conversation or run the skill again:
 Every command below starts with these lines. Shell variables don't survive
 between commands, so repeat them each time; never reuse a path from memory.
 Run them outside any shell sandbox: they start the Draftmux app and reach it
-through a local socket, which a sandbox can block.
+through a local socket, which a sandbox can block. They leave the arguments
+that name this session to Draftmux in `"$@"`.
 
 ```sh
-f=
+set --; f=
 if [ -n "${DRAFTMUX_DRAFT_PATH:-}" ]; then
   echo "draftmux: this session is already a Draftmux draft; edit $DRAFTMUX_DRAFT_PATH directly" >&2
   exit 1
+elif [ -n "${OPENCODE_SESSION_ID:-}" ]; then
+  set -- --opencode-session "$OPENCODE_SESSION_ID"
 elif [ -n "${PI_SESSION_ID:-}" ]; then
   f=${PI_SESSION_FILE:-}
 elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
@@ -33,19 +36,21 @@ elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
 elif [ "${PI_CODING_AGENT:-}" = true ]; then
   echo "draftmux: pi didn't set PI_SESSION_ID for bash; a pi extension that replaces the bash tool may not pass it through" >&2
 fi
-[ -f "$f" ] || { echo "draftmux: can't find this session's file" >&2; exit 1; }
+if [ $# -eq 0 ]; then
+  [ -f "$f" ] || { echo "draftmux: can't find this session's file" >&2; exit 1; }
+  set -- --source "$f"
+fi
 ```
 
-If it fails, report the error to the user. Don't guess the session file by
-other means.
+If it fails, report the error to the user. Don't guess the session by other
+means.
 
 ## Hand off
 
 Run the locator, then:
 
 ```sh
-set -- "$f"
-[ -n "${PI_CODING_AGENT_DIR:-}" ] && set -- "$@" --pi-agent-dir "$PI_CODING_AGENT_DIR"
+[ -n "${PI_SESSION_ID:-}" ] && [ -n "${PI_CODING_AGENT_DIR:-}" ] && set -- "$@" --pi-agent-dir "$PI_CODING_AGENT_DIR"
 draftmux open "$@" --target github --note 'PR description for the retry change'
 ```
 
@@ -59,7 +64,8 @@ draftmux open "$@" --target github --note 'PR description for the retry change'
   (Google Antigravity). An Antigravity draft always starts from a summary:
   with `--backend agy`, follow "Summary hand-off" below. Also pass
   `--backend pi` when `open` reports that Claude Code or Antigravity can't be
-  used and the user still wants the draft.
+  used and the user still wants the draft. A draft from an opencode session
+  always runs on opencode; don't pass `--backend` for one.
 - `--note`: a short phrase naming the message, such as `'reply to Maya about
   the flaky CI job'`. Draftmux's agent already has this conversation's
   context, so don't restate or outline it. Single-quote it; write `'` as
@@ -97,8 +103,7 @@ for that agent and pass it with `--summary` on stdin, with a heredoc. It
 combines with `--target`, `--note` and `--draft-file`:
 
 ```sh
-set -- "$f"
-[ -n "${PI_CODING_AGENT_DIR:-}" ] && set -- "$@" --pi-agent-dir "$PI_CODING_AGENT_DIR"
+[ -n "${PI_SESSION_ID:-}" ] && [ -n "${PI_CODING_AGENT_DIR:-}" ] && set -- "$@" --pi-agent-dir "$PI_CODING_AGENT_DIR"
 draftmux open "$@" --target github --note 'PR description for the retry change' --summary <<'DRAFTMUX_SUMMARY'
 Summary in Markdown.
 DRAFTMUX_SUMMARY
@@ -108,8 +113,8 @@ Keep what the message needs: where it goes and who reads it, what it is for,
 the facts and decisions its content relies on (with exact names, numbers,
 paths and links), the user's stated preferences on tone and wording, and
 wordings the user rejected. Leave out tool output, file contents and draft
-text. Draftmux's agent can read files and this conversation's file for details
-the summary leaves out.
+text. Draftmux's agent can read files, and except on opencode this
+conversation's file, for details the summary leaves out.
 
 ## Draft fields
 
@@ -129,7 +134,7 @@ frontmatter. The top-level `title` is the stored metadata title, not the
 frontmatter title; use `fields.title` for a PR or issue.
 
 ```sh
-draft=$(draftmux show --source "$f" --json) || exit 1
+draft=$(draftmux show "$@" --json) || exit 1
 title=$(printf '%s' "$draft" | jq -er '.fields.title | select(length > 0)') || exit 1
 printf '%s' "$draft" | jq -j '.body' | gh pr create --title "$title" --body-file -
 ```
@@ -145,14 +150,14 @@ A draft opened with `--draft-file` has a `file` object in `--json`, with
 the file's `path`, whether the file is `saved` with the draft's text, and
 whether it was `changed_on_disk` outside the draft. When `saved` is true,
 the file already holds the draft; don't write it again. Otherwise save it
-with `draftmux save --source "$f"`, which prints the file's path. If `save`
+with `draftmux save "$@"`, which prints the file's path. If `save`
 refuses because the file changed or was removed, tell the user; pass
 `--overwrite` only when they ask to replace it.
 
 A `github-file` draft without a `file` is the file's complete text,
 frontmatter included and already wrapped. Write the raw draft to the file
 unchanged, for example
-`cp "$(draftmux show --source "$f" --path)" README.md`. A `github` draft
+`cp "$(draftmux show "$@" --path)" README.md`. A `github` draft
 keeps each paragraph on one line; when it goes into a Markdown file instead,
 wrap paragraphs and list items to the repository's Markdown line length, if
 it has one, and change nothing else.
