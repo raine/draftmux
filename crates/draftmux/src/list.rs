@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, Utc};
-use draftmux_storage::{Draft, Status, Store, Target};
+use draftmux_storage::{Draft, SourceKind, Status, Store, Target};
 use serde::Serialize;
 
 /// List drafts, most recently active first.
@@ -41,6 +41,9 @@ struct JsonDraft<'a> {
     /// The opencode session the draft was handed off from.
     #[serde(skip_serializing_if = "Option::is_none")]
     opencode_session: Option<&'a str>,
+    /// The Antigravity conversation the draft was handed off from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agy_conversation: Option<&'a str>,
     updated_at: DateTime<Utc>,
     path: PathBuf,
 }
@@ -105,11 +108,8 @@ fn run(
                     .as_ref()
                     .filter(|s| s.session_id.is_none())
                     .map(|s| s.path.as_path()),
-                opencode_session: draft
-                    .meta
-                    .source
-                    .as_ref()
-                    .and_then(|s| s.session_id.as_deref()),
+                opencode_session: session_id(draft, SourceKind::Opencode),
+                agy_conversation: session_id(draft, SourceKind::Agy),
                 updated_at: draft.meta.updated_at,
                 path: draft.draft_path(),
             })
@@ -141,6 +141,12 @@ fn run(
     crate::write_output(out, output.as_bytes())
 }
 
+/// The ID of the `kind` session `draft` was handed off from.
+fn session_id(draft: &Draft, kind: SourceKind) -> Option<&str> {
+    let source = draft.meta.source.as_ref().filter(|s| s.kind == kind)?;
+    source.session_id.as_deref()
+}
+
 /// `path` with symlinks resolved when it exists, so `/tmp` and
 /// `/private/tmp` compare equal.
 fn comparable(path: &Path) -> PathBuf {
@@ -150,7 +156,7 @@ fn comparable(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
-    use draftmux_storage::{NewDraft, Source, SourceKind};
+    use draftmux_storage::{NewDraft, Source};
 
     use super::*;
 

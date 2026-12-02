@@ -32,8 +32,8 @@ pub struct Args {
 
 #[derive(clap::Subcommand, Debug)]
 enum Command {
-    /// Install the skill for Claude Code, pi and opencode 2. Never replaces
-    /// an existing skill it didn't install.
+    /// Install the skill for Claude Code, pi, opencode 2 and Google
+    /// Antigravity. Never replaces an existing skill it didn't install.
     Install,
 }
 
@@ -42,8 +42,11 @@ pub fn main(args: Args) -> Result<u8> {
     match args.command {
         None => {
             let (handoff, backend) = handoff_here();
-            crate::write_output(&mut io::stdout().lock(), body(handoff, backend).as_bytes())
-                .map(|()| 0)
+            // agy's shell sets it, and the agent runs `draftmux skill` there.
+            let from_agy =
+                std::env::var_os("ANTIGRAVITY_CONVERSATION_ID").is_some_and(|id| !id.is_empty());
+            let body = body(handoff, backend, from_agy);
+            crate::write_output(&mut io::stdout().lock(), body.as_bytes()).map(|()| 0)
         }
         Some(Command::Install) => install_main(),
     }
@@ -64,9 +67,14 @@ fn handoff_here() -> (Handoff, DraftBackend) {
 }
 
 /// The instructions, saying which hand-off `handoff` makes the default.
-/// Drafts on Antigravity (`backend`) always start from a summary.
-fn body(handoff: Handoff, backend: DraftBackend) -> String {
+/// Drafts on Antigravity (`backend`), and drafts handed off from an
+/// Antigravity session (`from_agy`), always start from a summary.
+fn body(handoff: Handoff, backend: DraftBackend, from_agy: bool) -> String {
     let default = match (handoff, backend) {
+        _ if from_agy => {
+            "This is a Google Antigravity session, which Draftmux can't read: always follow \
+             \"Summary hand-off\" below."
+        }
         (_, DraftBackend::Agy) => {
             "Draftmux's settings run drafts from this directory on Google Antigravity, which \
              starts from a summary: always follow \"Summary hand-off\" below. To hand off the \
@@ -99,19 +107,22 @@ fn install_main() -> Result<u8> {
     let profiles = detect(&home, &added);
     let claude = claude.is_dir().then_some(claude);
     let opencode = opencode_dirs(&home);
-    if claude.is_none() && profiles.is_empty() && opencode.is_none() {
+    let agy = agy_skills(&home);
+    if claude.is_none() && profiles.is_empty() && opencode.is_none() && agy.is_none() {
         anyhow::bail!(
-            "found no Claude Code (~/.claude), pi (~/.pi/agent) or opencode (~/.config/opencode) \
-             config to install into"
+            "found no Claude Code (~/.claude), pi (~/.pi/agent), opencode (~/.config/opencode) \
+             or Antigravity (~/.gemini) config to install into"
         );
     }
 
-    let entries = install(
+    let agents_skills = home.join(".agents").join("skills");
+    let mut entries = install(
         claude.as_deref(),
         &profiles,
-        &home.join(".agents").join("skills"),
+        &agents_skills,
         opencode.as_ref(),
     );
+    entries.extend(agy.map(|skills| install_agy(&skills, &agents_skills)));
     let mut failed = false;
     for Entry {
         agent,
@@ -157,7 +168,8 @@ enum Outcome {
     Taken,
     /// pi skipped because `~/.agents/skills/draftmux` exists.
     AgentsSkill,
-    /// opencode skipped because it reads the skill at the path already.
+    /// opencode or Antigravity skipped because it reads the skill at the
+    /// path already.
     Reads,
     Failed(anyhow::Error),
 }
@@ -196,6 +208,35 @@ fn opencode_dirs(home: &Path) -> Option<OpencodeDirs> {
         config,
         claude_skills: claude.then(|| home.join(".claude").join("skills")),
     })
+}
+
+/// Where Google Antigravity's `agy` looks for global skills of its own, when
+/// its config dir `~/.gemini` exists.
+fn agy_skills(home: &Path) -> Option<PathBuf> {
+    let gemini = home.join(".gemini");
+    gemini
+        .is_dir()
+        .then(|| gemini.join("config").join("skills"))
+}
+
+/// Installs the stub into agy's `skills` dir, unless agy reads the skill
+/// from `agents_skills` (`~/.agents/skills`) already. agy skips a skill
+/// without `name` in its frontmatter, which the stub has.
+fn install_agy(skills: &Path, agents_skills: &Path) -> Entry {
+    let agents_skill = agents_skills.join(NAME);
+    if is_skill(&agents_skill) {
+        return Entry {
+            agent: "Antigravity".into(),
+            path: agents_skill,
+            outcome: Outcome::Reads,
+        };
+    }
+    let path = skills.join(NAME);
+    Entry {
+        agent: "Antigravity".into(),
+        outcome: place(&path, Want::Stub),
+        path,
+    }
 }
 
 /// Installs the stub into `claude` (Claude Code's config dir, if it exists),
@@ -403,10 +444,11 @@ mod tests {
     #[test]
     fn the_setting_picks_the_default_hand_off() {
         use draftmux_settings::{DraftBackend, Handoff};
-        let full = super::body(Handoff::FullHistory, DraftBackend::SameAsSource);
-        let summary = super::body(Handoff::Summary, DraftBackend::Pi);
-        let agy = super::body(Handoff::FullHistory, DraftBackend::Agy);
-        for body in [&full, &summary, &agy] {
+        let full = super::body(Handoff::FullHistory, DraftBackend::SameAsSource, false);
+        let summary = super::body(Handoff::Summary, DraftBackend::Pi, false);
+        let agy = super::body(Handoff::FullHistory, DraftBackend::Agy, false);
+        let from_agy = super::body(Handoff::FullHistory, DraftBackend::SameAsSource, true);
+        for body in [&full, &summary, &agy, &from_agy] {
             assert!(!body.contains(super::HANDOFF));
             assert!(body.contains("--summary <<'DRAFTMUX_SUMMARY'"));
             assert!(body.contains("wordings the user rejected"));
@@ -416,6 +458,8 @@ mod tests {
         assert!(!full.contains("from this directory with a summary"));
         assert!(agy.contains("always follow \"Summary hand-off\""));
         assert!(full.contains("--backend agy"));
+        assert!(from_agy.contains("This is a Google Antigravity session"));
+        assert!(!from_agy.contains("continues this conversation with its full history"));
     }
 
     use super::*;
@@ -729,6 +773,40 @@ mod tests {
         assert_eq!(outcomes(&again), ["opencode: Present"]);
     }
 
+    #[test]
+    fn agy_gets_a_stub_unless_it_reads_the_agents_skill() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        assert!(agy_skills(home).is_none());
+        fs::create_dir(home.join(".gemini")).unwrap();
+        let skills = agy_skills(home).unwrap();
+        assert_eq!(skills, home.join(".gemini/config/skills"));
+        let agents = home.join(".agents/skills");
+
+        let entry = install_agy(&skills, &agents);
+        assert_eq!(outcomes(&[entry]), ["Antigravity: Installed"]);
+        let stub = fs::read_to_string(skills.join("draftmux/SKILL.md")).unwrap();
+        assert_eq!(stub, STUB);
+        assert!(stub.starts_with("---\nname: draftmux\n"));
+        let again = install_agy(&skills, &agents);
+        assert_eq!(outcomes(&[again]), ["Antigravity: Present"]);
+
+        // A skill install didn't write is left alone.
+        fs::write(skills.join("draftmux/SKILL.md"), "mine").unwrap();
+        let taken = install_agy(&skills, &agents);
+        assert_eq!(outcomes(&[taken]), ["Antigravity: Taken"]);
+        assert_eq!(
+            fs::read_to_string(skills.join("draftmux/SKILL.md")).unwrap(),
+            "mine"
+        );
+
+        fs::create_dir_all(agents.join("draftmux")).unwrap();
+        fs::write(agents.join("draftmux/SKILL.md"), STUB).unwrap();
+        let reads = install_agy(&home.join("elsewhere"), &agents);
+        assert_eq!(outcomes(&[reads]), ["Antigravity: Reads"]);
+        assert!(!home.join("elsewhere").exists());
+    }
+
     /// Runs the skill's session locator with only `env`, and returns the
     /// arguments it leaves for Draftmux, or its error.
     #[cfg(unix)]
@@ -768,6 +846,10 @@ mod tests {
         assert_eq!(
             locate(&[("OPENCODE_SESSION_ID", "ses_abc"), ("HOME", home)]).unwrap(),
             ["--opencode-session", "ses_abc"]
+        );
+        assert_eq!(
+            locate(&[("ANTIGRAVITY_CONVERSATION_ID", "conv-1"), ("HOME", home)]).unwrap(),
+            ["--agy-conversation", "conv-1"]
         );
         assert_eq!(
             locate(&[("PI_SESSION_ID", "x"), ("PI_SESSION_FILE", file)]).unwrap(),

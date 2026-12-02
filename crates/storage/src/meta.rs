@@ -32,7 +32,7 @@ pub struct Meta {
     pub note: Option<String>,
     /// The summary of the source session the draft started from instead of
     /// its history (`draftmux open --summary`). The draft's session starts
-    /// fresh, and the source's transcript stays available for details the
+    /// fresh, and a source session file stays available for details the
     /// summary leaves out.
     pub summary: Option<String>,
     /// Whether the app still has to ask the agent for the first draft. Set
@@ -99,6 +99,9 @@ impl Meta {
     pub(crate) fn validate(&self) -> Result<(), String> {
         if let Some(source) = &self.source {
             source.validate()?;
+            if source.kind == SourceKind::Agy && self.summary.is_none() {
+                return Err("a draft from an Antigravity conversation has no summary".into());
+            }
         }
         let claude = match &self.backend {
             Backend::Pi(_) => return Ok(()),
@@ -199,11 +202,17 @@ impl Meta {
         {
             return Err("an opencode model lacks its provider or ID".into());
         }
-        // An opencode draft forks or summarizes an opencode session.
-        match &self.source {
-            Some(source) if source.kind == SourceKind::Opencode => Ok(()),
-            Some(_) => Err("an opencode draft's source isn't an opencode session".into()),
-            None => Ok(()),
+        // An opencode draft forks or summarizes an opencode session, or
+        // summarizes an Antigravity conversation.
+        match self.source.as_ref().map(|source| source.kind) {
+            Some(SourceKind::Opencode) | None => Ok(()),
+            Some(SourceKind::Agy) if opencode.fork.is_none() => Ok(()),
+            Some(SourceKind::Agy) => {
+                Err("an opencode draft forks an Antigravity conversation".into())
+            }
+            Some(SourceKind::Pi | SourceKind::Claude) => {
+                Err("an opencode draft's source is a session file".into())
+            }
         }
     }
 }
@@ -213,6 +222,13 @@ impl Meta {
 pub fn is_opencode_session_id(id: &str) -> bool {
     id.strip_prefix("ses_")
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// Whether `id` can name an Antigravity conversation, as agy's shell sets
+/// `ANTIGRAVITY_CONVERSATION_ID`: a non-empty token without whitespace or
+/// control characters.
+pub fn is_agy_conversation_id(id: &str) -> bool {
+    !id.is_empty() && !id.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// The agent a draft runs on (see [`Meta::backend`]).
@@ -650,15 +666,17 @@ pub struct LinkedFile {
 }
 
 /// The session the draft was handed off from: a session file, or an
-/// opencode session, which opencode keeps in its database.
+/// opencode session or Antigravity conversation, which their agents keep in
+/// storage of their own and Draftmux names by ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     pub kind: SourceKind,
     /// The pi session file or Claude Code transcript, absolute; empty for
-    /// an opencode session.
+    /// a session named by ID.
     #[serde(default, skip_serializing_if = "is_empty_path")]
     pub path: PathBuf,
-    /// The opencode session's ID; none for a session file.
+    /// The opencode session's or Antigravity conversation's ID; none for a
+    /// session file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
 }
@@ -682,10 +700,30 @@ impl Source {
         }
     }
 
-    /// An opencode source names a session and no file, any other a file
-    /// and no session.
+    /// The Antigravity conversation `id`, which has no file Draftmux can
+    /// read: a draft from it always starts from a summary.
+    pub fn agy(id: impl Into<String>) -> Self {
+        Self {
+            kind: SourceKind::Agy,
+            path: PathBuf::new(),
+            session_id: Some(id.into()),
+        }
+    }
+
+    /// An opencode or Antigravity source names a session and no file, any
+    /// other a file and no session.
     fn validate(&self) -> Result<(), String> {
         match (self.kind, &self.session_id) {
+            (SourceKind::Agy, Some(id)) if self.path.as_os_str().is_empty() => {
+                if is_agy_conversation_id(id) {
+                    Ok(())
+                } else {
+                    Err(format!("{id:?} is not an Antigravity conversation ID"))
+                }
+            }
+            (SourceKind::Agy, _) => {
+                Err("an Antigravity source needs a session_id and no path".into())
+            }
             (SourceKind::Opencode, Some(id)) if self.path.as_os_str().is_empty() => {
                 if is_opencode_session_id(id) {
                     Ok(())
@@ -712,6 +750,8 @@ pub enum SourceKind {
     Pi,
     Claude,
     Opencode,
+    /// A Google Antigravity (`agy`) conversation.
+    Agy,
 }
 
 #[cfg(test)]
@@ -1254,6 +1294,58 @@ mod tests {
         let mut value = claude_value();
         value["source"].as_object_mut().unwrap().remove("path");
         assert!(parse(value).is_err());
+    }
+
+    // Its fixture holds Unix absolute paths.
+    #[cfg(unix)]
+    #[test]
+    fn agy_source_round_trips_on_any_backend_with_a_summary() {
+        let source = serde_json::json!({
+            "kind": "agy",
+            "session_id": "0f3c2a1b-8d4e-4f6a-9b7c-1e2d3c4b5a69"
+        });
+        let mut pi: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        let mut opencode = opencode_value();
+        opencode["backend"].as_object_mut().unwrap().remove("fork");
+        let mut agy = claude_value();
+        agy["backend"] = serde_json::json!({"kind": "agy"});
+        for value in [&mut pi, &mut claude_value(), &mut opencode, &mut agy] {
+            value["source"] = source.clone();
+            value["summary"] = "What the message needs.".into();
+            let meta = parse(value.clone()).unwrap();
+            assert_eq!(
+                meta.source,
+                Some(Source::agy("0f3c2a1b-8d4e-4f6a-9b7c-1e2d3c4b5a69"))
+            );
+            assert_eq!(serde_json::to_value(&meta).unwrap(), *value);
+        }
+
+        type Edit = fn(&mut serde_json::Value);
+        let cases: &[(&str, Edit)] = &[
+            ("no summary", |v| {
+                v.as_object_mut().unwrap().remove("summary");
+            }),
+            ("a path", |v| v["source"]["path"] = "/s/a.jsonl".into()),
+            ("no conversation", |v| {
+                v["source"].as_object_mut().unwrap().remove("session_id");
+            }),
+            ("an empty conversation", |v| {
+                v["source"]["session_id"] = "".into()
+            }),
+            ("a conversation with a space", |v| {
+                v["source"]["session_id"] = "a b".into()
+            }),
+        ];
+        for (name, edit) in cases {
+            let mut value = pi.clone();
+            edit(&mut value);
+            assert!(parse(value).is_err(), "{name} accepted");
+        }
+        // An opencode draft summarizes it, but can't fork it.
+        let mut fork = opencode_value();
+        fork["source"] = source;
+        fork["summary"] = "What the message needs.".into();
+        assert!(parse(fork).is_err());
     }
 
     /// `Meta` as builds before other backends read it: `pi_agent_dir` is

@@ -7,7 +7,7 @@ the issue or the Slack update. But refining that message inside an agent
 harness sucks.
 
 Draftmux is an editor built for iterating on a message with an agent. Hand the
-message off from Claude Code, pi or opencode, and it opens next to a live preview of how
+message off from Claude Code, pi, opencode or Google Antigravity, and it opens next to a live preview of how
 it will look on GitHub, in Slack or wherever it's going. Edit it by hand,
 rewrite a selection with one click, or ask an agent forked from your session
 for changes in chat. When it's ready, tell your original agent it's done,
@@ -111,15 +111,15 @@ drafts work without any of them.
 
 ## Quick start
 
-1. Install the agent skill for Claude Code, pi and opencode:
+1. Install the agent skill for Claude Code, pi, opencode and Antigravity:
 
    ```sh
    draftmux skill install
    ```
 
 2. In an agent session, hand the message off: `/draftmux PR description` in
-   Claude Code, `/skill:draftmux PR description` in pi, or
-   `@draftmux PR description` in opencode.
+   Claude Code or Antigravity's `agy`, `/skill:draftmux PR description` in pi,
+   or `@draftmux PR description` in opencode.
 
 3. Polish the draft in Draftmux.
 
@@ -138,6 +138,11 @@ agent it was created with. opencode sessions always continue on opencode.
 
 To draft on Antigravity, set Backend to Antigravity in Settings or pass
 `--backend agy`. An Antigravity draft always starts from a summary hand-off.
+
+A hand-off from an Antigravity session is always a summary hand-off, since
+Draftmux doesn't read agy's conversations. Its draft runs on Antigravity
+unless Backend is set to pi, or the skill or `--backend` names another agent,
+opencode included.
 
 ## How it works with pi
 
@@ -173,10 +178,10 @@ To draft on Antigravity, set Backend to Antigravity in Settings or pass
 
 ## How it works with Antigravity
 
-- The draft starts a new Antigravity session from the hand-off summary and
-  the path of the session it came from, which the agent can read for
-  details. Draftmux drives `agy acp`, one process per draft, with your own
-  login and settings.
+- The draft starts a new Antigravity session from the hand-off summary and,
+  for a pi or Claude Code session, the path of the session it came from,
+  which the agent can read for details. Draftmux drives `agy acp`, one process
+  per draft, with your own login and settings.
 - Draftmux approves each file change through agy's permission requests and
   refuses changes to anything but the draft. Reading files and running shell
   commands are allowed. If agy's own settings approve a file change without
@@ -189,6 +194,11 @@ To draft on Antigravity, set Backend to Antigravity in Settings or pass
   summary. Draftmux deletes that session afterwards with
   `agy conversations clean`. The draft's own session stays in agy's
   conversation list.
+- From an agy session, the skill hands off a summary the agent writes, and
+  the draft works in the directory agy's shell is in. Its agent gets only the
+  summary, not the conversation. `draftmux skill install` puts the skill in
+  `~/.gemini/config/skills` unless agy already reads it from
+  `~/.agents/skills`.
 
 ## How it works with opencode
 

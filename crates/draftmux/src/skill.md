@@ -28,6 +28,8 @@ if [ -n "${DRAFTMUX_DRAFT_PATH:-}" ]; then
   exit 1
 elif [ -n "${OPENCODE_SESSION_ID:-}" ]; then
   set -- --opencode-session "$OPENCODE_SESSION_ID"
+elif [ -n "${ANTIGRAVITY_CONVERSATION_ID:-}" ]; then
+  set -- --agy-conversation "$ANTIGRAVITY_CONVERSATION_ID"
 elif [ -n "${PI_SESSION_ID:-}" ]; then
   f=${PI_SESSION_FILE:-}
 elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
@@ -65,13 +67,18 @@ draftmux open "$@" --target github --note 'PR description for the retry change'
   with `--backend agy`, follow "Summary hand-off" below. Also pass
   `--backend pi` when `open` reports that Claude Code or Antigravity can't be
   used and the user still wants the draft. A draft from an opencode session
-  always runs on opencode; don't pass `--backend` for one.
+  always runs on opencode; don't pass `--backend` for one. A draft from a
+  Google Antigravity session (the locator passed `--agy-conversation`) can
+  also run on opencode with `--backend opencode`.
 - `--note`: a short phrase naming the message, such as `'reply to Maya about
   the flaky CI job'`. Draftmux's agent already has this conversation's
   context, so don't restate or outline it. Single-quote it; write `'` as
   `'\''`.
 
 {{handoff}}
+
+From a Google Antigravity session, always follow "Summary hand-off" below:
+Draftmux can't read an Antigravity conversation, so `open` needs a summary.
 
 When the message is already written in a file, such as a draft the user asked
 you to write earlier, pass `--draft-file <path>` instead of `--note`. The
@@ -113,8 +120,10 @@ Keep what the message needs: where it goes and who reads it, what it is for,
 the facts and decisions its content relies on (with exact names, numbers,
 paths and links), the user's stated preferences on tone and wording, and
 wordings the user rejected. Leave out tool output, file contents and draft
-text. Draftmux's agent can read files, and except on opencode this
-conversation's file, for details the summary leaves out.
+text. Draftmux's agent can read files for details the summary leaves out,
+and from pi or Claude Code also this conversation's file. From opencode or
+Antigravity it can't read this conversation at all, so the summary must hold
+everything the message needs from it.
 
 ## Draft fields
 

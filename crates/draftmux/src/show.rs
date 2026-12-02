@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use clap::ArgGroup;
-use draftmux_storage::{Draft, FileState, Status, Store, Target};
+use draftmux_storage::{Draft, FileState, SourceKind, Status, Store, Target};
 use serde::Serialize;
 
 /// Print a draft's text as the app last saved it.
@@ -19,7 +19,7 @@ use serde::Serialize;
 #[command(group(
     ArgGroup::new("draft")
         .required(true)
-        .args(["id", "source", "opencode_session"])
+        .args(["id", "source", "opencode_session", "agy_conversation"])
 ))]
 pub struct Args {
     /// Draft ID, as printed by `draftmux open`.
@@ -33,6 +33,11 @@ pub struct Args {
     /// recently active one is shown.
     #[arg(long, value_name = "ID")]
     opencode_session: Option<String>,
+    /// Antigravity conversation the draft was handed off from, as passed to
+    /// `draftmux open --agy-conversation`. If several drafts match, the most
+    /// recently active one is shown.
+    #[arg(long, value_name = "ID")]
+    agy_conversation: Option<String>,
     /// Print the absolute path of the live draft.md instead of its text.
     #[arg(long, conflicts_with = "json")]
     path: bool,
@@ -48,6 +53,7 @@ impl Args {
             self.id.as_deref(),
             self.source.as_deref(),
             self.opencode_session.as_deref(),
+            self.agy_conversation.as_deref(),
         )
     }
 }
@@ -125,18 +131,24 @@ pub(crate) enum Lookup<'a> {
     Id(&'a str),
     /// A session file, as passed to `open`.
     File(&'a Path),
-    /// An opencode session's ID.
-    Opencode(&'a str),
+    /// The ID of an opencode session or Antigravity conversation.
+    Session(SourceKind, &'a str),
 }
 
 impl<'a> Lookup<'a> {
     /// From the arguments clap requires exactly one of.
-    pub fn new(id: Option<&'a str>, file: Option<&'a Path>, opencode: Option<&'a str>) -> Self {
-        match (id, file, opencode) {
-            (_, Some(file), _) => Lookup::File(file),
-            (_, _, Some(session)) => Lookup::Opencode(session),
-            (Some(id), _, _) => Lookup::Id(id),
-            (None, None, None) => unreachable!("clap requires an id or a source"),
+    pub fn new(
+        id: Option<&'a str>,
+        file: Option<&'a Path>,
+        opencode: Option<&'a str>,
+        agy: Option<&'a str>,
+    ) -> Self {
+        match (id, file, opencode, agy) {
+            (_, Some(file), _, _) => Lookup::File(file),
+            (_, _, Some(session), _) => Lookup::Session(SourceKind::Opencode, session),
+            (_, _, _, Some(conversation)) => Lookup::Session(SourceKind::Agy, conversation),
+            (Some(id), _, _, _) => Lookup::Id(id),
+            (None, None, None, None) => unreachable!("clap requires an id or a source"),
         }
     }
 }
@@ -160,7 +172,7 @@ pub(crate) fn resolve(lookup: Lookup, store: &Store, err: &mut impl Write) -> Re
             ),
             None,
         ),
-        Lookup::Opencode(session) => (None, Some(session)),
+        Lookup::Session(kind, id) => (None, Some((kind, id))),
     };
     let scan = store.scan()?;
     scan.report_errors(err)?;
@@ -169,14 +181,18 @@ pub(crate) fn resolve(lookup: Lookup, store: &Store, err: &mut impl Write) -> Re
     let mut matches = scan.drafts.into_iter().filter(|draft| {
         draft.meta.source.as_ref().is_some_and(|s| match &file {
             Some(file) => s.session_id.is_none() && s.path == *file,
-            None => s.session_id.as_deref() == session,
+            None => session
+                .is_some_and(|(kind, id)| s.kind == kind && s.session_id.as_deref() == Some(id)),
         })
     });
     let missing = || match (&file, session) {
         (Some(file), _) => anyhow!("no draft from source {}", file.display()),
+        (None, Some((SourceKind::Agy, id))) => {
+            anyhow!("no draft from Antigravity conversation {id}")
+        }
         (None, session) => anyhow!(
             "no draft from opencode session {}",
-            session.unwrap_or_default()
+            session.map_or("", |(_, id)| id)
         ),
     };
     let draft = matches.next().ok_or_else(missing)?;
@@ -208,7 +224,7 @@ pub(crate) fn resolve(lookup: Lookup, store: &Store, err: &mut impl Write) -> Re
 #[cfg(test)]
 mod tests {
     use clap::Parser;
-    use draftmux_storage::{NewDraft, Source, SourceKind};
+    use draftmux_storage::{NewDraft, Source};
 
     use super::*;
 
@@ -564,5 +580,62 @@ mod tests {
         let output = show(&store, &["--opencode-session", "ses_c"]);
         let err = output.result.unwrap_err().to_string();
         assert_eq!(err, "no draft from opencode session ses_c");
+    }
+
+    #[test]
+    fn agy_conversation_finds_drafts_handed_off_from_it() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        let new = |source: Source, text: &str| {
+            let draft = store
+                .create(NewDraft {
+                    target: Target::Github,
+                    title: String::new(),
+                    source: Some(source),
+                    cwd: "/tmp/repo".into(),
+                    backend: draftmux_storage::Backend::Agy(Default::default()),
+                    note: None,
+                    summary: Some("What the message needs.".into()),
+                    settings: Default::default(),
+                    text: String::new(),
+                    file: None,
+                })
+                .unwrap();
+            store.save_text(&draft.id, text).unwrap();
+        };
+        new(Source::agy("conv-a"), "from a");
+        new(Source::agy("ses_b"), "from agy b");
+        let opencode = Source::opencode("ses_b");
+        let draft = store
+            .create(NewDraft {
+                target: Target::Github,
+                title: String::new(),
+                source: Some(opencode),
+                cwd: "/tmp/repo".into(),
+                backend: draftmux_storage::Backend::pi("/tmp/.pi/agent"),
+                note: None,
+                summary: None,
+                settings: Default::default(),
+                text: String::new(),
+                file: None,
+            })
+            .unwrap();
+        store.save_text(&draft.id, "from opencode b").unwrap();
+
+        let output = show(&store, &["--agy-conversation", "conv-a"]);
+        output.result.unwrap();
+        assert_eq!(output.out, "from a");
+        // The same ID from another agent is another session.
+        let output = show(&store, &["--agy-conversation", "ses_b"]);
+        output.result.unwrap();
+        assert_eq!(output.out, "from agy b");
+        let output = show(&store, &["--opencode-session", "ses_b"]);
+        output.result.unwrap();
+        assert_eq!(output.out, "from opencode b");
+
+        let output = show(&store, &["--agy-conversation", "conv-c"]);
+        let err = output.result.unwrap_err().to_string();
+        assert_eq!(err, "no draft from Antigravity conversation conv-c");
+        assert!(parse(&["--agy-conversation", "a", "--opencode-session", "ses_b"]).is_err());
     }
 }

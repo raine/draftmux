@@ -11,6 +11,10 @@
   session, and `draftmux skill install` covers opencode too. Needs opencode 2
   or later; see the README for how Draftmux finds it. Settings › Agent has an
   OpenCode section for the drafting and selection models, per directory too.
+- New: Hand drafts off from Google Antigravity's `agy` with `/draftmux`, and
+  read them back the same way. agy hands off a summary, and the draft runs on
+  Antigravity unless Settings or `--backend` pick another agent.
+  `draftmux skill install` now installs the skill for agy too.
 
 ## v0.8.0 (2026-11-27)
 

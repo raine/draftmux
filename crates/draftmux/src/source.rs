@@ -80,8 +80,8 @@ fn pi_header(header: &Value, path: &Path) -> Result<SessionInfo> {
 /// file lives in (`<profile>/sessions/<cwd slug>/<file>`), else the profile
 /// the directory settings give (`settings`) if it is a folder, else the
 /// default profile.
-/// `source` is absolute; paths are made absolute without resolving symlinks,
-/// like the recorded source path.
+/// `source` is absolute, or empty for a source without a file; paths are
+/// made absolute without resolving symlinks, like the recorded source path.
 pub fn resolve_profile(
     flag: Option<&Path>,
     source: &Path,

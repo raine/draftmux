@@ -782,6 +782,7 @@ impl ChatHost for DraftHost {
                 SourceKind::Pi => "pi",
                 SourceKind::Claude => "Claude Code",
                 SourceKind::Opencode => "OpenCode",
+                SourceKind::Agy => "Antigravity",
             };
             let plural = if earlier == 1 { "" } else { "s" };
             items.push(Item::Notice(format!(
@@ -1122,8 +1123,10 @@ fn claude_agent(
 fn summary_message(draft: &Draft) -> Option<String> {
     let summary = draft.meta.summary.as_deref()?;
     let source = draft.meta.source.as_ref()?;
-    // An opencode session is no file the agent could read.
-    let transcript = (source.kind != SourceKind::Opencode).then_some(source.path.as_path());
+    // An opencode session or Antigravity conversation is no file the agent
+    // could read.
+    let transcript =
+        matches!(source.kind, SourceKind::Pi | SourceKind::Claude).then_some(source.path.as_path());
     Some(draftmux_agent::summary_message(summary, transcript))
 }
 
@@ -1208,6 +1211,35 @@ mod tests {
             Some("/home/user/.pi/agent".into())
         );
         assert_eq!(profile_label(Path::new(""), home), None);
+    }
+
+    #[test]
+    fn a_summary_names_the_source_transcript_only_for_a_session_file() {
+        use draftmux_storage::{NewDraft, Source, Store, Target};
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        let draft = |source: Source| {
+            store
+                .create(NewDraft {
+                    target: Target::Github,
+                    title: String::new(),
+                    source: Some(source),
+                    cwd: "/tmp/repo".into(),
+                    backend: Backend::Agy(Default::default()),
+                    note: None,
+                    summary: Some("The reviewer is Odile.".into()),
+                    settings: Default::default(),
+                    text: String::new(),
+                    file: None,
+                })
+                .unwrap()
+        };
+        let transcript = std::path::absolute("/s/a.jsonl").unwrap();
+        let file = summary_message(&draft(Source::file(SourceKind::Claude, &transcript))).unwrap();
+        assert!(file.contains(&transcript.display().to_string()), "{file}");
+        let agy = summary_message(&draft(Source::agy("conv-1"))).unwrap();
+        assert!(agy.contains("The reviewer is Odile."), "{agy}");
+        assert!(!agy.contains("transcript"), "{agy}");
     }
 
     #[test]
