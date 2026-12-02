@@ -294,3 +294,52 @@ fn forks_archive_and_generate() {
         .collect();
     assert!(!ids.contains(&forked.session.as_str()), "{ids:?}");
 }
+
+/// In the order the chat uses a draft's agent: focus, the history before
+/// any prompt, then a prompt, on a fork of a session with history.
+#[test]
+#[ignore = "runs a real opencode 2 server; set DRAFTMUX_OPENCODE"]
+fn a_fork_reads_its_history_then_takes_a_prompt() {
+    let env = Env::new();
+    let draft = env.store().join("draft.md");
+    std::fs::write(&draft, "").unwrap();
+    let source = env.session();
+    {
+        let (agent, mut events) = env.agent(&source, &env.store().join("source.md"));
+        block_on(agent.prompt(Content::text("Reply with the word OK and nothing else."))).unwrap();
+        until(&mut events, settled);
+    }
+    let forked = fork(&env.command, &source, None, true, REQUEST_TIMEOUT).unwrap();
+
+    let (agent, mut events) = env.agent(&forked.session, &draft);
+    agent.focus().unwrap();
+    let history = agent.history();
+    until(&mut events, |event| matches!(event, Event::Ready(_)));
+    let history = block_on(async {
+        futures::select! {
+            history = history.fuse() => Some(history),
+            () = futures_timer(REQUEST_TIMEOUT).fuse() => None,
+        }
+    })
+    .expect("the history wasn't read in time")
+    .unwrap();
+    // The source's exchange; the draft's context isn't sent yet.
+    assert_eq!(history.messages.len(), 2, "{history:?}");
+
+    block_on(agent.prompt(Content::text("Reply with the word YES and nothing else."))).unwrap();
+    let run = until(&mut events, settled);
+    assert!(
+        run.contains(&Event::RunSettled { aborted: false }),
+        "{run:#?}"
+    );
+}
+
+/// Resolves after `duration`.
+async fn futures_timer(duration: Duration) {
+    let (tx, rx) = futures::channel::oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        std::thread::sleep(duration);
+        let _ = tx.send(());
+    });
+    let _ = rx.await;
+}

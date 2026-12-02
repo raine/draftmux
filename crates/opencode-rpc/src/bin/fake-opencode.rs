@@ -22,8 +22,9 @@
 //!
 //! A rule for `GET /api/event` runs its actions once a subscriber is
 //! connected. Requests no rule matches get defaults: `GET /api/info` is
-//! version 2.4.3, `GET /api/session/:id` a session on `p/m`, `PATCH` and
-//! `synthetic` succeed, and anything else is 404.
+//! version 2.4.3, `GET /api/session/:id` a session on `p/m` in the
+//! fake's working directory, `PATCH` and `synthetic` succeed, and anything
+//! else is 404.
 //!
 //! Requests whose password isn't `OPENCODE_PASSWORD` get 401. With
 //! `FAKE_OPENCODE_RECORD` set, the pid, arguments, cwd and environment are
@@ -239,6 +240,7 @@ fn default(method: &str, path: &str) -> (u16, Option<String>) {
                     "id": id,
                     "model": {"id": "m", "providerID": "p", "variant": "default"},
                     "time": {"created": 1, "updated": 1},
+                    "location": {"directory": std::env::current_dir().unwrap()},
                 }})
                 .to_string(),
             ),

@@ -1,8 +1,8 @@
 //! One-off session requests, each on a server of its own that stops once
-//! answered: forking a session at handoff, creating one, and answering a
-//! prompt from a session's context. A server starts in about 0.2 s.
+//! answered: reading a session's directory and model, forking a session at
+//! handoff, creating one, and answering a prompt from a session's context. A server starts in about 0.2 s.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -29,6 +29,35 @@ pub struct Boundary {
     pub message: String,
     /// The copy ends before `message` rather than with it.
     pub before: bool,
+}
+
+/// What [`session_info`] reads about a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionInfo {
+    /// The directory the session works in.
+    pub directory: PathBuf,
+    /// The model the session runs on; `None` until one is chosen, when
+    /// opencode's default applies.
+    pub model: Option<ModelRef>,
+}
+
+/// Reads `session`'s working directory and model.
+pub fn session_info(
+    command: &CommandFactory,
+    session: &str,
+    timeout: Duration,
+) -> Result<SessionInfo, Error> {
+    with_server(command, timeout, |client| {
+        let answer = client.get(&format!("/api/session/{session}"))?;
+        let data = &answer["data"];
+        let directory = data["location"]["directory"]
+            .as_str()
+            .ok_or_else(|| Error::Protocol("the session has no directory".into()))?;
+        Ok(SessionInfo {
+            directory: directory.into(),
+            model: ModelRef::from_json(&data["model"]),
+        })
+    })
 }
 
 /// Forks `session` into an independent session holding its messages,

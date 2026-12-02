@@ -11,8 +11,8 @@ use draftmux_agent::{
     Agent as _, Content, ErrorKind, Event, Message, Model, State, Stop, ToolCall, ToolKind,
 };
 use draftmux_opencode_rpc::{
-    CommandFactory, Config, DraftContext, Error, LaunchSpec, OpencodeAgent, create_session, fork,
-    generate,
+    CommandFactory, Config, DraftContext, Error, LaunchSpec, ModelRef, OpencodeAgent, SessionInfo,
+    create_session, fork, generate, session_info,
 };
 use futures::executor::block_on;
 use futures::{FutureExt, StreamExt};
@@ -837,7 +837,7 @@ fn fork_create_and_generate_run_servers_of_their_own() {
     let boundary = forked.boundary.unwrap();
     assert_eq!(boundary.message, "msg_9");
     assert!(!boundary.before);
-    let model = draftmux_opencode_rpc::ModelRef {
+    let model = ModelRef {
         provider: "opencode".into(),
         id: "seaglass".into(),
         variant: Some("low".into()),
@@ -866,6 +866,45 @@ fn fork_create_and_generate_run_servers_of_their_own() {
         let eof = dir.path().join(format!("record.{n}.eof"));
         wait_for(|| eof.exists());
     }
+}
+
+#[test]
+fn session_info_reads_the_directory_and_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripts = [
+        r#"
+> GET /api/session/ses_1
+< 200 {"data": {"id": "ses_1", "location": {"directory": "/work/app"}, "model": {"id": "m", "providerID": "p", "variant": "high"}}}
+"#,
+        r#"
+> GET /api/session/ses_2
+< 200 {"data": {"id": "ses_2", "location": {"directory": "/work/app"}}}
+"#,
+        r#"
+> GET /api/session/ses_3
+< 200 {"data": {"id": "ses_3"}}
+"#,
+    ];
+    let command = command(&dir, &scripts, Arc::new(AtomicUsize::new(0)));
+    assert_eq!(
+        session_info(&command, "ses_1", TIMEOUT).unwrap(),
+        SessionInfo {
+            directory: "/work/app".into(),
+            model: Some(ModelRef {
+                provider: "p".into(),
+                id: "m".into(),
+                variant: Some("high".into()),
+            }),
+        }
+    );
+    assert_eq!(
+        session_info(&command, "ses_2", TIMEOUT).unwrap().model,
+        None
+    );
+    assert_eq!(
+        session_info(&command, "ses_3", TIMEOUT).unwrap_err(),
+        Error::Protocol("the session has no directory".into())
+    );
 }
 
 #[test]
