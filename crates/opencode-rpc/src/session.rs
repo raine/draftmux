@@ -1,12 +1,15 @@
-//! One-off session requests, each on a server of its own that stops once
-//! answered: reading a session's directory and model, forking a session at
-//! handoff, creating one, and answering a prompt from a session's context. A server starts in about 0.2 s.
+//! One-off requests, each on a server of its own that stops once answered:
+//! reading a session's directory and model, forking a session at handoff,
+//! creating one, switching its model, listing opencode's models, and
+//! answering a prompt from a session's context. A server starts in about
+//! 0.2 s.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::agent::{ModelInfo, catalog, models as parse_models, switch_model_with};
 use crate::http::{self, Client};
 use crate::server::{self, Server};
 use crate::{CommandFactory, Error, ModelRef};
@@ -72,26 +75,36 @@ pub fn fork(
     timeout: Duration,
 ) -> Result<Forked, Error> {
     with_server(command, timeout, |client| {
-        let body = match before {
-            Some(before) => json!({"before": before}),
-            None => json!({}),
-        };
-        let answer = client.post(&format!("/api/session/{session}/fork"), &body)?;
-        let data = &answer["data"];
-        let id = data["id"]
-            .as_str()
-            .ok_or_else(|| Error::Protocol("the fork has no session ID".into()))?;
-        if archived {
-            archive(client, id)?;
-        }
-        let boundary = &data["fork"]["boundary"];
-        Ok(Forked {
-            session: id.to_owned(),
-            boundary: boundary["messageID"].as_str().map(|message| Boundary {
-                message: message.to_owned(),
-                before: boundary["type"] == "before",
-            }),
-        })
+        fork_with(client, session, before, archived)
+    })
+}
+
+/// [`fork`] on a running server.
+fn fork_with(
+    client: &Client,
+    session: &str,
+    before: Option<&str>,
+    archived: bool,
+) -> Result<Forked, Error> {
+    let body = match before {
+        Some(before) => json!({"before": before}),
+        None => json!({}),
+    };
+    let answer = client.post(&format!("/api/session/{session}/fork"), &body)?;
+    let data = &answer["data"];
+    let id = data["id"]
+        .as_str()
+        .ok_or_else(|| Error::Protocol("the fork has no session ID".into()))?;
+    if archived {
+        archive(client, id)?;
+    }
+    let boundary = &data["fork"]["boundary"];
+    Ok(Forked {
+        session: id.to_owned(),
+        boundary: boundary["messageID"].as_str().map(|message| Boundary {
+            message: message.to_owned(),
+            before: boundary["type"] == "before",
+        }),
     })
 }
 
@@ -106,32 +119,72 @@ pub fn create_session(
     timeout: Duration,
 ) -> Result<String, Error> {
     with_server(command, timeout, |client| {
-        let mut body = json!({"location": {"directory": directory}});
-        if let Some(model) = model {
-            body["model"] = model.to_json();
-        }
-        let answer = client.post("/api/session", &body)?;
-        let id = answer["data"]["id"]
-            .as_str()
-            .ok_or_else(|| Error::Protocol("the new session has no ID".into()))?;
-        if archived {
-            archive(client, id)?;
-        }
-        Ok(id.to_owned())
+        create_with(client, directory, model, archived)
+    })
+}
+
+/// [`create_session`] on a running server.
+fn create_with(
+    client: &Client,
+    directory: &Path,
+    model: Option<&ModelRef>,
+    archived: bool,
+) -> Result<String, Error> {
+    let mut body = json!({"location": {"directory": directory}});
+    if let Some(model) = model {
+        body["model"] = model.to_json();
+    }
+    let answer = client.post("/api/session", &body)?;
+    let id = answer["data"]["id"]
+        .as_str()
+        .ok_or_else(|| Error::Protocol("the new session has no ID".into()))?;
+    if archived {
+        archive(client, id)?;
+    }
+    Ok(id.to_owned())
+}
+
+/// Switches `session` to `model` from its next model call on, and returns
+/// the model opencode then reports.
+pub fn switch_model(
+    command: &CommandFactory,
+    session: &str,
+    model: &ModelRef,
+    timeout: Duration,
+) -> Result<ModelRef, Error> {
+    with_server(command, timeout, |client| {
+        let data = switch_model_with(client, session, model)?;
+        ModelRef::from_json(&data["model"])
+            .ok_or_else(|| Error::Protocol("the session reports no model".into()))
+    })
+}
+
+/// The models opencode offers, disabled ones left out. Its catalog loads
+/// after the server starts, so this takes a few seconds.
+pub fn models(command: &CommandFactory, timeout: Duration) -> Result<Vec<ModelInfo>, Error> {
+    with_server(command, timeout, |client| {
+        Ok(parse_models(&catalog(client)?))
     })
 }
 
 /// Answers `prompt` from `session`'s full context without adding to its
 /// history, as for a selection action. Waits up to `timeout` for the
 /// model.
+///
+/// opencode answers on the session's model. With `model`, the answer comes
+/// from a temporary archived fork of the session switched to it, deleted
+/// afterwards whether or not the answer came. opencode can't fork a session
+/// without messages, so for one the temporary session is a new one in its
+/// directory, which has the same (empty) context.
 pub fn generate(
     command: &CommandFactory,
     session: &str,
+    model: Option<&ModelRef>,
     prompt: &str,
     timeout: Duration,
 ) -> Result<String, Error> {
     with_server(command, timeout, |client| {
-        match generate_with(client, session, prompt, timeout)? {
+        match generate_with(client, session, model, prompt, timeout)? {
             Value::String(text) => Ok(text),
             _ => unreachable!(),
         }
@@ -140,6 +193,40 @@ pub fn generate(
 
 /// `generate` on a running server; the text as a JSON string.
 pub(crate) fn generate_with(
+    client: &Client,
+    session: &str,
+    model: Option<&ModelRef>,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<Value, Error> {
+    let Some(model) = model else {
+        return generate_on(client, session, prompt, timeout);
+    };
+    let empty = client.get(&format!("/api/session/{session}/message?limit=1"))?["data"]
+        .as_array()
+        .is_none_or(|messages| messages.is_empty());
+    let (temporary, answer) = if empty {
+        let info = client.get(&format!("/api/session/{session}"))?;
+        let directory = info["data"]["location"]["directory"]
+            .as_str()
+            .ok_or_else(|| Error::Protocol("the session has no directory".into()))?;
+        let temporary = create_with(client, Path::new(directory), Some(model), true)?;
+        let answer = generate_on(client, &temporary, prompt, timeout);
+        (temporary, answer)
+    } else {
+        let temporary = fork_with(client, session, None, true)?.session;
+        let answer = switch_model_with(client, &temporary, model)
+            .and_then(|_| generate_on(client, &temporary, prompt, timeout));
+        (temporary, answer)
+    };
+    if let Err(err) = client.call("DELETE", &format!("/api/session/{temporary}"), None, None) {
+        eprintln!("opencode-rpc: couldn't delete the temporary session {temporary}: {err}");
+    }
+    answer
+}
+
+/// `POST /api/session/:id/generate`.
+fn generate_on(
     client: &Client,
     session: &str,
     prompt: &str,

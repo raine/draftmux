@@ -12,7 +12,7 @@ use draftmux_agent::{
 };
 use draftmux_opencode_rpc::{
     CommandFactory, Config, DraftContext, Error, LaunchSpec, ModelRef, OpencodeAgent, SessionInfo,
-    create_session, fork, generate, session_info,
+    create_session, fork, generate, models, session_info, switch_model,
 };
 use futures::executor::block_on;
 use futures::{FutureExt, StreamExt};
@@ -706,6 +706,7 @@ fn models_wait_for_the_catalog_and_thinking_levels_are_variants() {
 < 200 {"data": []}
 > GET /api/model
 < 200 {"data": [{"id": "m", "providerID": "p", "name": "M", "variants": [{"id": "low"}, {"id": "high"}]}, {"id": "off", "providerID": "p", "name": "Off", "enabled": false}]}
+repeat
 > POST /api/session/ses_1/model
 > GET /api/session/ses_1
 < 200 {"data": {"id": "ses_1", "model": {"id": "m", "providerID": "p", "variant": "high"}, "time": {"created": 1, "updated": 1}}}
@@ -844,7 +845,7 @@ fn fork_create_and_generate_run_servers_of_their_own() {
     };
     let created = create_session(&command, dir.path(), Some(&model), false, TIMEOUT).unwrap();
     assert_eq!(created, "ses_3");
-    let text = generate(&command, "ses_2", "Title this.", TIMEOUT).unwrap();
+    let text = generate(&command, "ses_2", None, "Title this.", TIMEOUT).unwrap();
     assert_eq!(text, "A title");
 
     let requests = |n: usize| -> Vec<Value> {
@@ -930,4 +931,162 @@ fn a_rejected_prompt_leaves_the_server_free_to_stop() {
     assert_eq!(err.message, "No model is configured.");
     h.agent.blur();
     wait_for(|| h.saw_eof(0));
+}
+
+/// The requests the `n`th server started by `command` received.
+fn recorded(dir: &TempDir, n: usize) -> Vec<Value> {
+    let eof = dir.path().join(format!("record.{n}.eof"));
+    wait_for(|| eof.exists());
+    std::fs::read_to_string(dir.path().join(format!("record.{n}.requests")))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn method_paths(requests: &[Value]) -> Vec<String> {
+    requests
+        .iter()
+        .map(|r| {
+            format!(
+                "{} {}",
+                r["method"].as_str().unwrap(),
+                r["path"].as_str().unwrap()
+            )
+        })
+        .filter(|line| line != "GET /api/info")
+        .collect()
+}
+
+#[test]
+fn generate_on_another_model_answers_from_a_deleted_fork() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripts = [
+        r#"
+> GET /api/session/ses_1/message
+< 200 {"data": [{"id": "msg_1", "type": "user"}]}
+> POST /api/session/ses_1/fork
+< 200 {"data": {"id": "ses_tmp"}}
+> POST /api/session/ses_tmp/model
+< 200 {"data": {}}
+> POST /api/session/ses_tmp/generate
+< 200 {"data": {"text": "On haiku", "tokens": {}, "cost": 0}}
+"#,
+        r#"
+> GET /api/session/ses_1/message
+< 200 {"data": [{"id": "msg_1", "type": "user"}]}
+> POST /api/session/ses_1/fork
+< 200 {"data": {"id": "ses_tmp2"}}
+> POST /api/session/ses_tmp2/model
+< 200 {"data": {}}
+> POST /api/session/ses_tmp2/generate
+< 503 {"_tag": "ServiceUnavailable", "message": "the model is down"}
+"#,
+        r#"
+> GET /api/session/ses_1/message
+< 200 {"data": []}
+> POST /api/session
+< 200 {"data": {"id": "ses_new"}}
+> POST /api/session/ses_new/generate
+< 200 {"data": {"text": "Fresh", "tokens": {}, "cost": 0}}
+"#,
+    ];
+    let command = command(&dir, &scripts, Arc::default());
+    let model = ModelRef {
+        provider: "anthropic".into(),
+        id: "haiku".into(),
+        variant: Some("low".into()),
+    };
+    let text = generate(&command, "ses_1", Some(&model), "Shorter?", TIMEOUT).unwrap();
+    assert_eq!(text, "On haiku");
+    let requests = recorded(&dir, 0);
+    assert_eq!(
+        method_paths(&requests),
+        [
+            "GET /api/session/ses_1/message?limit=1",
+            "POST /api/session/ses_1/fork",
+            "PATCH /api/session/ses_tmp",
+            "POST /api/session/ses_tmp/model",
+            "GET /api/session/ses_tmp",
+            "POST /api/session/ses_tmp/generate",
+            "DELETE /api/session/ses_tmp",
+        ]
+    );
+    assert_eq!(requests[3]["body"], json!({"archived": true}));
+    assert_eq!(
+        requests[4]["body"],
+        json!({"model": {"providerID": "anthropic", "id": "haiku", "variant": "low"}})
+    );
+
+    // A failed answer still deletes the fork.
+    let err = generate(&command, "ses_1", Some(&model), "Shorter?", TIMEOUT).unwrap_err();
+    assert!(err.to_string().contains("the model is down"), "{err}");
+    assert_eq!(
+        method_paths(&recorded(&dir, 1)).last().unwrap(),
+        "DELETE /api/session/ses_tmp2"
+    );
+
+    // opencode can't fork a session without messages; a new one in its
+    // directory, on the model, answers instead.
+    let text = generate(&command, "ses_1", Some(&model), "Shorter?", TIMEOUT).unwrap();
+    assert_eq!(text, "Fresh");
+    let requests = recorded(&dir, 2);
+    assert_eq!(
+        method_paths(&requests),
+        [
+            "GET /api/session/ses_1/message?limit=1",
+            "GET /api/session/ses_1",
+            "POST /api/session",
+            "PATCH /api/session/ses_new",
+            "POST /api/session/ses_new/generate",
+            "DELETE /api/session/ses_new",
+        ]
+    );
+    assert_eq!(
+        requests[3]["body"]["model"],
+        json!({"providerID": "anthropic", "id": "haiku", "variant": "low"})
+    );
+}
+
+#[test]
+fn models_and_switch_model_run_servers_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripts = [
+        r#"
+> GET /api/model
+< 200 {"data": [{"providerID": "opencode", "id": "a", "name": "A"}]}
+> GET /api/model
+< 200 {"data": [{"providerID": "opencode", "id": "a", "name": "A", "variants": [{"id": "low"}, {"id": "high"}]}, {"providerID": "x", "id": "b", "name": "B", "enabled": false}]}
+repeat
+"#,
+        r#"
+> POST /api/session/ses_1/model
+< 200 {"data": {}}
+"#,
+    ];
+    let command = command(&dir, &scripts, Arc::default());
+    // The answer once the catalog stopped changing.
+    let listed = models(&command, TIMEOUT).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].provider.as_str(), listed[0].id.as_str()),
+        ("opencode", "a")
+    );
+    assert_eq!(listed[0].variants, ["low", "high"]);
+
+    let model = ModelRef {
+        provider: "p".into(),
+        id: "m".into(),
+        variant: None,
+    };
+    let switched = switch_model(&command, "ses_1", &model, TIMEOUT).unwrap();
+    assert_eq!(
+        (switched.provider.as_str(), switched.id.as_str()),
+        ("p", "m")
+    );
+    let requests = recorded(&dir, 1);
+    assert_eq!(
+        method_paths(&requests),
+        ["POST /api/session/ses_1/model", "GET /api/session/ses_1"]
+    );
 }

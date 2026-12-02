@@ -17,7 +17,8 @@
 //! - `< STATUS [json]` is the answer; without one it is `204`.
 //! - After answering, the rule's actions run in order: `event <json>`
 //!   sends an event to every subscriber, `sleep <ms>`, `close-events` ends
-//!   the event streams, `exit <code>` exits, and `stderr <text>`.
+//!   the event streams, `exit <code>` exits, and `stderr <text>`. A rule
+//!   with the action `repeat` answers every matching request from then on.
 //! - `### ignore-eof` before the rules keeps serving after stdin closes.
 //!
 //! A rule for `GET /api/event` runs its actions once a subscriber is
@@ -42,6 +43,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+#[derive(Clone)]
 struct Rule {
     method: String,
     path: String,
@@ -196,7 +198,12 @@ fn serve(state: &Arc<State>, stream: TcpStream) {
                     rule.as_ref()
                         .is_some_and(|rule| rule.method == method && rule.path == path)
                 })
-                .and_then(Option::take)
+                .and_then(|slot| match slot {
+                    Some(rule) if rule.actions.iter().any(|action| action == "repeat") => {
+                        Some(rule.clone())
+                    }
+                    _ => slot.take(),
+                })
         };
         if method == "GET" && path == "/api/event" {
             let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\n\r\n";
@@ -245,7 +252,7 @@ fn default(method: &str, path: &str) -> (u16, Option<String>) {
                 .to_string(),
             ),
         ),
-        ("PATCH", _) => (204, None),
+        ("PATCH", _) | ("DELETE", ["api", "session", _]) => (204, None),
         ("POST", ["api", "session", _, "synthetic"]) => (200, Some(r#"{"data":{}}"#.into())),
         _ => (
             404,
@@ -299,6 +306,7 @@ fn run(state: &State, actions: &[String]) {
                 }
             }
             "stderr" => eprintln!("{arg}"),
+            "repeat" => {}
             "exit" => std::process::exit(arg.parse().unwrap()),
             _ => {
                 eprintln!("fake-opencode: unknown action {action}");

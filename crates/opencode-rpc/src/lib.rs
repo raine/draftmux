@@ -17,9 +17,10 @@
 //!
 //! A draft's session is created once at handoff by [`fork`] or
 //! [`create_session`], after [`session_info`] reads the source's directory
-//! and model; [`generate`] answers a one-off prompt from a
-//! session's context, as for selection actions. Each runs a server of its
-//! own for the request.
+//! and model, and [`switch_model`] may move it to another model;
+//! [`generate`] answers a one-off prompt from a session's context, as for
+//! selection actions, and [`models`] lists opencode's models. Each runs a
+//! server of its own for the request.
 //!
 //! The protocol follows opencode 2.4.3 as observed:
 //!
@@ -46,7 +47,10 @@ pub use agent::{Agent, AgentEvent, CommandFactory, Config, LaunchSpec, ModelInfo
 pub use contract::{DraftContext, OpencodeAgent};
 pub use error::Error;
 pub use policy::{DraftPaths, Effect, Rule, draft_rules};
-pub use session::{Boundary, Forked, SessionInfo, create_session, fork, generate, session_info};
+pub use session::{
+    Boundary, Forked, SessionInfo, create_session, fork, generate, models, session_info,
+    switch_model,
+};
 
 /// A model as opencode names it, with the variant, its thinking setting.
 #[derive(Debug, Clone, PartialEq, Eq)]

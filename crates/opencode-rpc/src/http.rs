@@ -2,7 +2,7 @@
 //! requests and the server-sent event stream, with basic auth.
 
 use std::io::{BufRead, BufReader, Read};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -22,6 +22,8 @@ pub(crate) struct Client {
     authorization: String,
     requests: ureq::Agent,
     stream: ureq::Agent,
+    /// When the client was made, just after its server answered.
+    since: Instant,
 }
 
 impl Client {
@@ -46,7 +48,13 @@ impl Client {
             ),
             requests: agent(Some(timeout), None),
             stream: agent(None, Some(EVENT_SILENCE)),
+            since: Instant::now(),
         }
+    }
+
+    /// How long ago the client was made.
+    pub(crate) fn age(&self) -> Duration {
+        self.since.elapsed()
     }
 
     pub(crate) fn get(&self, path: &str) -> Result<Value, Error> {

@@ -319,19 +319,7 @@ impl Agent {
     pub fn models(&self) -> BoxFuture<'static, Result<Vec<ModelInfo>, Error>> {
         self.shared
             .clone()
-            .run(|client| {
-                let deadline = Instant::now() + MODEL_CATALOG_WAIT;
-                loop {
-                    let answer = client.get("/api/model")?;
-                    let listed = answer["data"]
-                        .as_array()
-                        .is_some_and(|data| !data.is_empty());
-                    if listed || Instant::now() >= deadline {
-                        return Ok(answer);
-                    }
-                    thread::sleep(Duration::from_millis(250));
-                }
-            })
+            .run(catalog)
             .map(|answer| answer.map(|answer| models(&answer)))
             .boxed()
     }
@@ -343,13 +331,7 @@ impl Agent {
         let shared = self.shared.clone();
         self.shared
             .clone()
-            .run(move |client| {
-                client.post(
-                    &format!("/api/session/{session}/model"),
-                    &json!({"model": model.to_json()}),
-                )?;
-                Ok(client.get(&format!("/api/session/{session}"))?["data"].take())
-            })
+            .run(move |client| switch_model_with(client, &session, &model))
             .map(move |answer| {
                 let model = ModelRef::from_json(&answer?["model"])
                     .ok_or_else(|| Error::Protocol("the session reports no model".into()))?;
@@ -373,16 +355,20 @@ impl Agent {
     }
 
     /// Answers `prompt` from the session's full context without adding to
-    /// its history. Waits up to `timeout` for the model.
+    /// its history, on the session's model or on `model` (see
+    /// [`crate::generate`]). Waits up to `timeout` for the model.
     pub fn generate(
         &self,
+        model: Option<ModelRef>,
         prompt: String,
         timeout: Duration,
     ) -> BoxFuture<'static, Result<String, Error>> {
         let session = self.shared.spec.session.clone();
         self.shared
             .clone()
-            .run(move |client| crate::session::generate_with(client, &session, &prompt, timeout))
+            .run(move |client| {
+                crate::session::generate_with(client, &session, model.as_ref(), &prompt, timeout)
+            })
             .map(|answer| match answer? {
                 Value::String(text) => Ok(text),
                 _ => unreachable!(),
@@ -410,6 +396,8 @@ impl Drop for Agent {
 
 /// How long [`Agent::models`] waits for opencode's model catalog.
 const MODEL_CATALOG_WAIT: Duration = Duration::from_secs(10);
+/// How long the model catalog must stay unchanged to count as settled.
+const MODEL_CATALOG_SETTLE: Duration = Duration::from_millis(1500);
 /// How long a broken event stream waits for the server's exit to be
 /// reported, which takes up to a second after it exits.
 const EXIT_REPORT_GRACE: Duration = Duration::from_secs(2);
@@ -426,7 +414,48 @@ pub struct ModelInfo {
     pub variants: Vec<String>,
 }
 
-fn models(answer: &Value) -> Vec<ModelInfo> {
+/// `GET /api/model` once the catalog has settled: opencode answers with
+/// a snapshot that fills in over the first seconds as its plugins add
+/// providers, so while the server is younger than [`MODEL_CATALOG_WAIT`]
+/// it is asked again until the list is unchanged for
+/// [`MODEL_CATALOG_SETTLE`], for up to [`MODEL_CATALOG_WAIT`]. An older
+/// server's first list is its catalog.
+pub(crate) fn catalog(client: &Client) -> Result<Value, Error> {
+    let deadline = Instant::now() + MODEL_CATALOG_WAIT;
+    let mut last: Option<(Value, Instant)> = None;
+    loop {
+        let answer = client.get("/api/model")?;
+        let now = Instant::now();
+        let listed = answer["data"]
+            .as_array()
+            .is_some_and(|data| !data.is_empty());
+        let since = match &last {
+            Some((previous, since)) if listed && previous["data"] == answer["data"] => *since,
+            _ => now,
+        };
+        let settled = listed && client.age() >= MODEL_CATALOG_WAIT;
+        if settled || now >= deadline || now.duration_since(since) >= MODEL_CATALOG_SETTLE {
+            return Ok(answer);
+        }
+        last = Some((answer, since));
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Switches `session` to `model` and reads the session back.
+pub(crate) fn switch_model_with(
+    client: &Client,
+    session: &str,
+    model: &ModelRef,
+) -> Result<Value, Error> {
+    client.post(
+        &format!("/api/session/{session}/model"),
+        &json!({"model": model.to_json()}),
+    )?;
+    Ok(client.get(&format!("/api/session/{session}"))?["data"].take())
+}
+
+pub(crate) fn models(answer: &Value) -> Vec<ModelInfo> {
     let Some(data) = answer["data"].as_array() else {
         return Vec::new();
     };

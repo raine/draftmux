@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use draftmux_agent::{Agent as _, Content, Event, ToolKind};
 use draftmux_opencode_rpc::{
     Agent, CommandFactory, Config, DraftContext, LaunchSpec, ModelRef, OpencodeAgent,
-    create_session, fork, generate,
+    create_session, fork, generate, models,
 };
 use futures::executor::block_on;
 use futures::{FutureExt, StreamExt};
@@ -268,6 +268,7 @@ fn forks_archive_and_generate() {
     let text = generate(
         &env.command,
         &forked.session,
+        None,
         "What is the codeword? Answer with the word only.",
         RUN_TIMEOUT,
     )
@@ -342,4 +343,85 @@ async fn futures_timer(duration: Duration) {
         let _ = tx.send(());
     });
     let _ = rx.await;
+}
+
+/// The IDs of the archived sessions, through a server of `env`'s own.
+fn archived_sessions(env: &Env, session: &str) -> Vec<String> {
+    let (lister, _) = Agent::new(
+        LaunchSpec {
+            command: env.command.clone(),
+            session: session.to_owned(),
+            permissions: Vec::new(),
+            archived: false,
+        },
+        Config::default(),
+    );
+    let listed =
+        block_on(lister.request("GET", "/api/session?archived=true".into(), None)).unwrap();
+    listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|session| session["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+#[ignore = "runs a real opencode 2 server; set DRAFTMUX_OPENCODE"]
+fn generate_on_another_model_leaves_no_session_behind() {
+    let env = Env::new();
+    let empty = env.session();
+    let session = env.session();
+    {
+        let (agent, mut events) = env.agent(&session, &env.store().join("draft.md"));
+        block_on(agent.prompt(Content::text("Reply with the word OK and nothing else."))).unwrap();
+        until(&mut events, settled);
+    }
+    let listed = models(&env.command, REQUEST_TIMEOUT).unwrap();
+    let before = archived_sessions(&env, &session);
+
+    // A free model other than the session's; free models come and go
+    // upstream, so one reported unavailable gives way to the next.
+    let mut answered = false;
+    for other in listed.iter().filter(|m| {
+        m.provider == "opencode" && m.id.ends_with("-free") && m.id != "seaglass-alpha-free"
+    }) {
+        let model = ModelRef {
+            provider: other.provider.clone(),
+            id: other.id.clone(),
+            variant: None,
+        };
+        // From a fork of a session with history, and from a new session in
+        // place of an empty one, which opencode can't fork.
+        let mut texts = Vec::new();
+        for session in [&session, &empty] {
+            match generate(
+                &env.command,
+                session,
+                Some(&model),
+                "Reply with the word READY and nothing else.",
+                RUN_TIMEOUT,
+            ) {
+                Ok(text) => texts.push(text),
+                Err(err) if err.to_string().contains("unavailable") => {
+                    eprintln!("{} is unavailable: {err}", other.id);
+                    break;
+                }
+                Err(err) => panic!("{}: {err}", other.id),
+            }
+        }
+        if texts.len() == 2 {
+            eprintln!("answered on {}: {texts:?}", other.id);
+            assert!(
+                texts
+                    .iter()
+                    .all(|text| text.to_uppercase().contains("READY")),
+                "{texts:?}"
+            );
+            answered = true;
+            break;
+        }
+    }
+    assert!(answered, "no second free model answered: {listed:?}");
+    assert_eq!(archived_sessions(&env, &session), before);
 }

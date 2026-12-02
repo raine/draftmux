@@ -145,14 +145,17 @@ impl OpencodeAgent {
     }
 
     /// Answers `prompt` from the session's full context without adding to
-    /// its history, as for a selection action. Waits up to `timeout`.
+    /// its history, as for a selection action: on the session's model, or
+    /// on `model` in a temporary fork (see [`crate::generate`]). Waits up to
+    /// `timeout`.
     pub fn generate(
         &self,
+        model: Option<ModelRef>,
         prompt: String,
         timeout: Duration,
     ) -> future::BoxFuture<'static, Result<String, contract::Error>> {
         self.agent
-            .generate(prompt, timeout)
+            .generate(model, prompt, timeout)
             .map(|answer| answer.map_err(error))
             .boxed()
     }
