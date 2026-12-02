@@ -9,6 +9,7 @@ use gpui::{AssetSource, Result, SharedString};
 pub const PI_ICON: &str = "icons/pi.svg";
 pub const CLAUDE_CODE_ICON: &str = "icons/claude-code.svg";
 pub const ANTIGRAVITY_ICON: &str = "icons/antigravity.svg";
+pub const OPENCODE_ICON: &str = "icons/opencode.svg";
 pub const ARCHIVE_ICON: &str = "icons/archive.svg";
 pub const PREVIEW_ICON: &str = "icons/preview.svg";
 pub const EDITOR_PANE_ICON: &str = "icons/editor-pane.svg";
@@ -57,6 +58,10 @@ const ASSETS: &[(&str, &[u8])] = &[
     (
         ANTIGRAVITY_ICON,
         include_bytes!("../assets/icons/antigravity.svg"),
+    ),
+    (
+        OPENCODE_ICON,
+        include_bytes!("../assets/icons/opencode.svg"),
     ),
     (SIDEBAR_ICON, include_bytes!("../assets/icons/sidebar.svg")),
     (ARCHIVE_ICON, include_bytes!("../assets/icons/archive.svg")),
