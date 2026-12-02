@@ -330,11 +330,16 @@ pub struct OpencodeSession {
     /// of its own, such as one started from a summary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork: Option<OpencodeFork>,
-    /// The model the session was created on, with its variant. The session
-    /// keeps its own, which a model switch in the chat changes; none uses
-    /// opencode's default.
+    /// The model the user chose for the draft, with its variant, which the
+    /// session was switched to when the draft was created. The session keeps
+    /// its own from then on, which a model switch in the chat changes; none
+    /// continues on the source session's model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<OpencodeModel>,
+    /// The model selection actions run on, kept from the settings at
+    /// creation. None uses the session's own model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_model: Option<OpencodeModel>,
 }
 
 /// Where a draft's opencode session forked its source (see
@@ -1076,6 +1081,10 @@ mod tests {
       "provider": "opencode",
       "id": "seaglass-alpha-free",
       "variant": "high"
+    },
+    "selection_model": {
+      "provider": "opencode",
+      "id": "hy4-flash-free"
     }
   },
   "first_draft_pending": true,
@@ -1105,6 +1114,10 @@ mod tests {
             Some("high")
         );
         assert_eq!(
+            opencode.selection_model.as_ref().map(|m| m.id.as_str()),
+            Some("hy4-flash-free")
+        );
+        assert_eq!(
             meta.source,
             Some(Source::opencode("ses_dcc7c7678ffe1Alneq2D7qFJEp"))
         );
@@ -1114,11 +1127,11 @@ mod tests {
             OPENCODE_FIXTURE
         );
 
-        // A session started from a summary: no fork, on opencode's default
-        // model, and a boundary through its message.
+        // No models chosen, and a boundary through its message.
         let mut value = opencode_value();
         let backend = value["backend"].as_object_mut().unwrap();
         backend.remove("model");
+        backend.remove("selection_model");
         backend["fork"]["boundary"]
             .as_object_mut()
             .unwrap()
@@ -1128,6 +1141,7 @@ mod tests {
             panic!("not opencode");
         };
         assert_eq!(opencode.model, None);
+        assert_eq!(opencode.selection_model, None);
         assert!(
             !opencode
                 .fork

@@ -541,6 +541,7 @@ mod tests {
                             session_id: format!("{session}fork"),
                             fork: None,
                             model: None,
+                            selection_model: None,
                         },
                     ),
                     note: None,

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use draftmux_pi_rpc::ModelOverride;
-use draftmux_storage::Target;
+use draftmux_storage::{OpencodeModel, Target};
 use serde::{Deserialize, Serialize};
 
 pub use matching::{expand_home, tilde_path};
@@ -122,6 +122,12 @@ pub struct Scope {
     /// The selection model of drafts on Claude Code.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_selection_model: Option<ClaudeSelectionModel>,
+    /// The model of drafts on opencode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opencode_drafting_model: Option<OpencodeDraftingModel>,
+    /// The selection model of drafts on opencode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opencode_selection_model: Option<OpencodeSelectionModel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backend: Option<DraftBackend>,
     /// What a handed-off draft starts from.
@@ -167,6 +173,8 @@ impl Rule {
             s.selection_model.is_some(),
             s.claude_drafting_model.is_some(),
             s.claude_selection_model.is_some(),
+            s.opencode_drafting_model.is_some(),
+            s.opencode_selection_model.is_some(),
             s.backend.is_some(),
             s.handoff.is_some(),
             s.target.is_some(),
@@ -274,6 +282,44 @@ impl ClaudeSelectionModel {
         match self {
             ClaudeSelectionModel::Drafting => None,
             ClaudeSelectionModel::Model(model) => Some(model),
+        }
+    }
+}
+
+/// The model a new draft on opencode starts on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpencodeDraftingModel {
+    /// Continue on the source session's model, keeping its prompt cache.
+    Session,
+    /// An opencode model, with its variant or the model's default.
+    Model(OpencodeModel),
+}
+
+impl OpencodeDraftingModel {
+    pub fn model(&self) -> Option<&OpencodeModel> {
+        match self {
+            OpencodeDraftingModel::Session => None,
+            OpencodeDraftingModel::Model(model) => Some(model),
+        }
+    }
+}
+
+/// The model selection actions run on in drafts on opencode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpencodeSelectionModel {
+    /// The draft session's model.
+    Drafting,
+    /// An opencode model, with its variant or the model's default.
+    Model(OpencodeModel),
+}
+
+impl OpencodeSelectionModel {
+    pub fn model(&self) -> Option<&OpencodeModel> {
+        match self {
+            OpencodeSelectionModel::Drafting => None,
+            OpencodeSelectionModel::Model(model) => Some(model),
         }
     }
 }

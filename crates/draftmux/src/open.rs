@@ -24,12 +24,12 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use claude_convert::ModelSelection;
 use draftmux_claude_rpc::Snapshot;
-use draftmux_opencode_rpc::{CommandFactory, ModelRef};
+use draftmux_opencode_rpc::CommandFactory;
 use draftmux_pi_rpc::{ForkSpec, ModelOverride};
 use draftmux_settings::{DraftBackend, Settings};
 use draftmux_storage::{
     AgySession, Backend, ClaudeFork, ClaudeSession, Draft, LinkedFile, NewDraft, OpencodeBoundary,
-    OpencodeFork, OpencodeModel, OpencodeSession, PiSession, Source, SourceKind, Store, Target,
+    OpencodeFork, OpencodeSession, PiSession, Source, SourceKind, Store, Target,
 };
 
 use crate::{ipc, opencode, resources, source};
@@ -324,6 +324,7 @@ fn create(args: &Args, store: &Store, agents: &Agents, settings: &Settings) -> R
                 session_id: id.to_owned(),
                 fork: None,
                 model: None,
+                selection_model: None,
             }),
             note: args.note.clone(),
             summary: summary.clone(),
@@ -536,8 +537,10 @@ fn create(args: &Args, store: &Store, agents: &Agents, settings: &Settings) -> R
 /// the settings resolved for it: on the source session `id`'s fork, or on
 /// a new session in its directory when the draft has a summary. Both are
 /// archived, so opencode's session lists leave them out, and both run on
-/// the source's model. A draft's backend never changes, so an unusable
-/// opencode creates nothing.
+/// the drafting model of the settings, else the source's. A fork that
+/// can't switch to the drafting model continues on the source's with a
+/// warning. A draft's backend never changes, so an unusable opencode
+/// creates nothing.
 fn create_opencode(
     store: &Store,
     id: &str,
@@ -561,12 +564,18 @@ fn create_opencode(
             cwd.display()
         );
     }
-    let new = new(cwd.clone(), &settings.resolve(&cwd, home));
+    let resolved = settings.resolve(&cwd, home);
+    let drafting = resolved.opencode_drafting_model.value.model().cloned();
+    let selection_model = resolved.opencode_selection_model.value.model().cloned();
+    let new = new(cwd.clone(), &resolved);
     let fresh = new.summary.is_some();
-    let model = info.model;
     store.create_with_session(new, |_| {
         let command = opencode.command(&cwd);
         if fresh {
+            let model = drafting
+                .as_ref()
+                .map(crate::opencode::model_ref)
+                .or(info.model);
             let session = draftmux_opencode_rpc::create_session(
                 &command,
                 &cwd,
@@ -578,11 +587,28 @@ fn create_opencode(
             return Ok(Backend::Opencode(OpencodeSession {
                 session_id: session,
                 fork: None,
-                model: model.map(stored_model),
+                model: drafting,
+                selection_model,
             }));
         }
         let forked = draftmux_opencode_rpc::fork(&command, id, None, true, FORK_TIMEOUT)
             .map_err(|err| anyhow!("forking opencode session {id}: {err}"))?;
+        let model = drafting.filter(|model| {
+            let switched = draftmux_opencode_rpc::switch_model(
+                &command,
+                &forked.session,
+                &crate::opencode::model_ref(model),
+                FORK_TIMEOUT,
+            );
+            if let Err(err) = &switched {
+                eprintln!(
+                    "draftmux: couldn't switch the draft to {}/{}, so it continues on the \
+                     source session's model: {err}",
+                    model.provider, model.id
+                );
+            }
+            switched.is_ok()
+        });
         Ok(Backend::Opencode(OpencodeSession {
             session_id: forked.session,
             fork: Some(OpencodeFork {
@@ -592,18 +618,10 @@ fn create_opencode(
                     before: boundary.before,
                 }),
             }),
-            model: model.map(stored_model),
+            model,
+            selection_model,
         }))
     })
-}
-
-/// `model` as a draft's descriptor keeps it.
-fn stored_model(model: ModelRef) -> OpencodeModel {
-    OpencodeModel {
-        provider: model.provider,
-        id: model.id,
-        variant: model.variant,
-    }
 }
 
 /// Creates the Claude draft `new`, whose `session` forks a snapshot of
@@ -739,8 +757,11 @@ mod tests {
     use std::time::Instant;
 
     use draftmux_pi_rpc::{Agent, LaunchSpec, State, ThinkingLevel};
-    use draftmux_settings::{ClaudeDraftingModel, DraftingModel, Rule, SelectionModel};
-    use draftmux_storage::{DraftSettings, ModelChoice};
+    use draftmux_settings::{
+        ClaudeDraftingModel, DraftingModel, OpencodeDraftingModel, OpencodeSelectionModel, Rule,
+        SelectionModel,
+    };
+    use draftmux_storage::{DraftSettings, ModelChoice, OpencodeModel};
     use futures::executor::block_on;
 
     use clap::Parser;
@@ -810,13 +831,38 @@ cat > /dev/null
         store: &Store,
         opencode: &dyn Fn() -> Result<Opencode, String>,
     ) -> Result<Draft> {
+        create_on_with(args, store, opencode, &Settings::default())
+    }
+
+    fn create_on_with(
+        args: &Args,
+        store: &Store,
+        opencode: &dyn Fn() -> Result<Opencode, String>,
+        settings: &Settings,
+    ) -> Result<Draft> {
         let agents = Agents {
             pi: &no_pi,
             claude: &no_claude,
             agy: &no_agy,
             opencode,
         };
-        super::create(args, store, &agents, &Settings::default())
+        super::create(args, store, &agents, settings)
+    }
+
+    /// Settings with opencode's drafting model `big` at variant `low` and
+    /// selection model `small`.
+    fn opencode_models() -> Settings {
+        let model = |id: &str, variant: Option<&str>| OpencodeModel {
+            provider: "opencode".into(),
+            id: id.into(),
+            variant: variant.map(str::to_owned),
+        };
+        let mut settings = Settings::default();
+        settings.defaults.opencode_drafting_model =
+            Some(OpencodeDraftingModel::Model(model("big", Some("low"))));
+        settings.defaults.opencode_selection_model =
+            Some(OpencodeSelectionModel::Model(model("small", None)));
+        settings
     }
 
     /// Runs the fake opencode server with `script` for every server
@@ -2263,11 +2309,9 @@ cat > /dev/null
                         before: false,
                     }),
                 }),
-                model: Some(OpencodeModel {
-                    provider: "opencode".into(),
-                    id: "seaglass-alpha-free".into(),
-                    variant: Some("high".into()),
-                }),
+                // On the source's model, which keeps its prompt cache.
+                model: None,
+                selection_model: None,
             })
         );
         assert_eq!(meta.settings.selection_model, None);
@@ -2287,6 +2331,89 @@ cat > /dev/null
         let record: Value =
             serde_json::from_str(&fs::read_to_string(tmp.path().join("record")).unwrap()).unwrap();
         assert_eq!(record["cwd"], json!(cwd.canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn opencode_fork_switches_to_the_drafting_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let store = Store::new(tmp.path().join("drafts"));
+        let script = format!(
+            "{}> POST /api/session/ses_src/fork\n< 200 {}\n> POST /api/session/ses_fork/model\n",
+            opencode_source(&cwd),
+            json!({"data": {"id": "ses_fork"}})
+        );
+        let opencode = fake_opencode_with(tmp.path(), &script);
+        let args = parse(&["--opencode-session", "ses_src"]);
+        let draft = create_on_with(&args, &store, &opencode, &opencode_models()).unwrap();
+
+        let Backend::Opencode(session) = &draft.meta.backend else {
+            panic!("{:?}", draft.meta.backend);
+        };
+        assert_eq!(session.model.as_ref().unwrap().id, "big");
+        assert_eq!(session.selection_model.as_ref().unwrap().id, "small");
+        let requests = opencode_requests(tmp.path());
+        let switch = requests
+            .iter()
+            .find(|(request, _)| request == "POST /api/session/ses_fork/model")
+            .unwrap();
+        assert_eq!(
+            switch.1,
+            json!({"model": {"providerID": "opencode", "id": "big", "variant": "low"}})
+        );
+    }
+
+    #[test]
+    fn opencode_fork_that_cant_switch_stays_on_the_sources_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let store = Store::new(tmp.path().join("drafts"));
+        let missing = json!({"_tag": "ModelNotFoundError", "message": "no model big"});
+        let script = format!(
+            "{}> POST /api/session/ses_src/fork\n< 200 {}\n> POST /api/session/ses_fork/model\n< 400 {missing}\n",
+            opencode_source(&cwd),
+            json!({"data": {"id": "ses_fork"}})
+        );
+        let opencode = fake_opencode_with(tmp.path(), &script);
+        let args = parse(&["--opencode-session", "ses_src"]);
+        let draft = create_on_with(&args, &store, &opencode, &opencode_models()).unwrap();
+
+        let Backend::Opencode(session) = &draft.meta.backend else {
+            panic!("{:?}", draft.meta.backend);
+        };
+        assert_eq!(session.session_id, "ses_fork");
+        assert_eq!(session.model, None);
+        assert_eq!(session.selection_model.as_ref().unwrap().id, "small");
+    }
+
+    #[test]
+    fn opencode_summary_starts_on_the_drafting_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let store = Store::new(tmp.path().join("drafts"));
+        let script = format!(
+            "{}> POST /api/session\n< 200 {}\n",
+            opencode_source(&cwd),
+            json!({"data": {"id": "ses_new"}})
+        );
+        let opencode = fake_opencode_with(tmp.path(), &script);
+        let mut args = parse(&["--opencode-session", "ses_src", "--summary"]);
+        args.summary_text = Some("We fixed the cache.\n".into());
+        let draft = create_on_with(&args, &store, &opencode, &opencode_models()).unwrap();
+
+        let Backend::Opencode(session) = &draft.meta.backend else {
+            panic!("{:?}", draft.meta.backend);
+        };
+        assert_eq!(session.model.as_ref().unwrap().id, "big");
+        let requests = opencode_requests(tmp.path());
+        assert_eq!(requests[1].0, "POST /api/session");
+        assert_eq!(
+            requests[1].1["model"],
+            json!({"providerID": "opencode", "id": "big", "variant": "low"})
+        );
     }
 
     #[test]

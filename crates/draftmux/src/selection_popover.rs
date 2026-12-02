@@ -1493,6 +1493,10 @@ impl SelectionPopover {
             Backend::Opencode(opencode) => SelectionBackend::Opencode {
                 env: env.vars().to_vec(),
                 session: opencode.session_id.clone(),
+                model: opencode
+                    .selection_model
+                    .as_ref()
+                    .map(crate::opencode::model_ref),
                 live: crate::opencode::agent(&draft.id),
             },
         };

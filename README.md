@@ -201,13 +201,17 @@ To draft on Antigravity, set Backend to Antigravity in Settings or pass
 - opencode may read files and run shell commands but edit only the draft. Its
   permissions are stored with the draft's session, so your opencode config is
   left alone.
-- The model chip changes a draft's model and variant.
+- New drafts use the session's model unless Settings sets an OpenCode drafting
+  model, with its variant. The model chip changes a draft's model and variant.
 - Selection actions ask the draft's session for a one-off answer with opencode's
-  generate call, which leaves the session's history unchanged.
+  generate call, which leaves the session's history unchanged. With an OpenCode
+  selection model set in Settings, the answer comes from a temporary copy of
+  the session on that model, deleted afterwards.
 - Compacting uses opencode's own summary, so Draftmux's compaction instructions
   don't apply.
-- A summary hand-off starts a new session on the source session's model. Its
-  agent can read files but not the original conversation.
+- A summary hand-off starts a new session on the drafting model, else the
+  source session's. Its agent can read files but not the original
+  conversation.
 
 ## Configuration
 

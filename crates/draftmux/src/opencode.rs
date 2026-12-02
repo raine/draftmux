@@ -19,7 +19,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
-use draftmux_opencode_rpc::{CommandFactory, OpencodeAgent};
+use draftmux_opencode_rpc::{CommandFactory, ModelRef, OpencodeAgent};
+use draftmux_storage::OpencodeModel;
 
 /// Names the opencode 2 executable to use, skipping the search.
 pub const OVERRIDE_VAR: &str = "DRAFTMUX_OPENCODE";
@@ -182,6 +183,15 @@ pub fn command_factory(
 }
 
 type Live = Mutex<HashMap<String, Weak<OpencodeAgent>>>;
+
+/// The stored `model` as opencode takes it.
+pub fn model_ref(model: &OpencodeModel) -> ModelRef {
+    ModelRef {
+        provider: model.provider.clone(),
+        id: model.id.clone(),
+        variant: model.variant.clone(),
+    }
+}
 
 /// The chat's opencode agents by draft ID, while the chat holds them.
 fn live() -> &'static Live {

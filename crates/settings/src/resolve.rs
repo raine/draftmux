@@ -9,8 +9,8 @@ use draftmux_pi_rpc::ModelOverride;
 use draftmux_storage::{DraftSettings, ModelChoice, Target};
 
 use crate::{
-    ClaudeDraftingModel, ClaudeSelectionModel, DraftBackend, DraftingModel, Handoff, Scope,
-    SelectionModel, Settings, expand_home,
+    ClaudeDraftingModel, ClaudeSelectionModel, DraftBackend, DraftingModel, Handoff,
+    OpencodeDraftingModel, OpencodeSelectionModel, Scope, SelectionModel, Settings, expand_home,
 };
 
 /// Where a resolved value comes from.
@@ -38,6 +38,8 @@ pub struct Resolved {
     pub selection_model: Sourced<SelectionModel>,
     pub claude_drafting_model: Sourced<ClaudeDraftingModel>,
     pub claude_selection_model: Sourced<ClaudeSelectionModel>,
+    pub opencode_drafting_model: Sourced<OpencodeDraftingModel>,
+    pub opencode_selection_model: Sourced<OpencodeSelectionModel>,
     pub backend: Sourced<DraftBackend>,
     pub handoff: Sourced<Handoff>,
     pub target: Sourced<Target>,
@@ -116,6 +118,16 @@ impl Settings {
                 &scopes,
                 |s| s.claude_selection_model.as_ref(),
                 ClaudeSelectionModel::Drafting,
+            ),
+            opencode_drafting_model: pick(
+                &scopes,
+                |s| s.opencode_drafting_model.as_ref(),
+                OpencodeDraftingModel::Session,
+            ),
+            opencode_selection_model: pick(
+                &scopes,
+                |s| s.opencode_selection_model.as_ref(),
+                OpencodeSelectionModel::Drafting,
             ),
             backend: pick(&scopes, |s| s.backend.as_ref(), DraftBackend::SameAsSource),
             handoff: pick(&scopes, |s| s.handoff.as_ref(), Handoff::FullHistory),
@@ -380,6 +392,61 @@ mod tests {
             json,
             serde_json::json!({"claude_selection_model": {"model": "haiku"}})
         );
+    }
+
+    #[test]
+    fn opencode_models_resolve_and_round_trip() {
+        let (_t, home) = home();
+        let mut settings = Settings::default();
+        let resolved = settings.resolve(&home, &home);
+        assert_eq!(
+            resolved.opencode_drafting_model.value,
+            OpencodeDraftingModel::Session
+        );
+        assert_eq!(
+            resolved.opencode_selection_model.value,
+            OpencodeSelectionModel::Drafting
+        );
+        let model = |id: &str, variant: Option<&str>| draftmux_storage::OpencodeModel {
+            provider: "opencode".into(),
+            id: id.into(),
+            variant: variant.map(str::to_owned),
+        };
+        settings.defaults.opencode_drafting_model =
+            Some(OpencodeDraftingModel::Model(model("big", Some("high"))));
+        settings.defaults.opencode_selection_model =
+            Some(OpencodeSelectionModel::Model(model("small", None)));
+
+        // A rule's "same as session" overrides an inherited model.
+        let mut rule = Rule::new(home.clone());
+        rule.scope.opencode_drafting_model = Some(OpencodeDraftingModel::Session);
+        settings.directories.push(rule);
+        let resolved = settings.resolve(&home, &home);
+        assert_eq!(resolved.opencode_drafting_model.value.model(), None);
+        assert_eq!(resolved.opencode_drafting_model.source, Source::Rule(0));
+        assert_eq!(
+            resolved.opencode_selection_model.value.model(),
+            Some(&model("small", None))
+        );
+        assert_eq!(
+            resolved.opencode_selection_model.source,
+            Source::AllDirectories
+        );
+        assert_eq!(settings.directories[0].override_count(), 1);
+        // Pi's selection model stays apart.
+        assert_eq!(resolved.draft_settings().selection_model, None);
+
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(
+            json["defaults"],
+            serde_json::json!({
+                "opencode_drafting_model": {"model": {"provider": "opencode", "id": "big", "variant": "high"}},
+                "opencode_selection_model": {"model": {"provider": "opencode", "id": "small"}},
+            })
+        );
+        assert_eq!(json["directories"][0]["opencode_drafting_model"], "session");
+        let back: Settings = serde_json::from_value(json).unwrap();
+        assert_eq!(back, settings);
     }
 
     #[test]

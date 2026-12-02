@@ -6,6 +6,7 @@
 //! overridden fields get a dot and a reset button. Scope changes apply to
 //! drafts created afterwards; selection actions apply to every draft.
 
+mod opencode_catalog;
 mod selection_actions;
 mod widgets;
 
@@ -15,10 +16,10 @@ use draftmux_pi_profiles::{Availability, ModelRef, availability};
 use draftmux_pi_rpc::{ModelOverride, ThinkingLevel};
 use draftmux_settings::{
     ALTERNATIVES, ClaudeDraftingModel, ClaudeSelectionModel, DraftBackend, DraftingModel, Handoff,
-    PiReads, Resolved, Rule, Scope, SelectionModel, Settings, Source, Trust, default_profile,
-    pi_reads, tilde_path,
+    OpencodeDraftingModel, OpencodeSelectionModel, PiReads, Resolved, Rule, Scope, SelectionModel,
+    Settings, Source, Trust, default_profile, pi_reads, tilde_path,
 };
-use draftmux_storage::Target;
+use draftmux_storage::{OpencodeModel, Target};
 use editor::{Editor, EditorEvent, EditorStyle};
 use gpui::{
     Anchor, AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Global,
@@ -34,6 +35,7 @@ use draftmux_chat_ui::model_picker::{ModelPicker, PickerEvent};
 use draftmux_chat_ui::profiles::{ModelList, ProfileCatalog};
 use draftmux_ui::scrollbar::{ScrollbarState, scrollbar};
 use draftmux_ui::theme::{self, MONO, Palette};
+use opencode_catalog::OpencodeCatalog;
 use widgets::*;
 
 actions!(settings, [OpenSettings, CloseSettings]);
@@ -108,6 +110,90 @@ enum Field {
     Handoff,
     ClaudeDrafting,
     ClaudeSelection,
+    Opencode(OpencodeField),
+    OpencodeVariant(OpencodeField),
+}
+
+/// opencode's drafting and selection models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpencodeField {
+    Drafting,
+    Selection,
+}
+
+impl OpencodeField {
+    fn is_set(self, scope: &Scope) -> bool {
+        match self {
+            OpencodeField::Drafting => scope.opencode_drafting_model.is_some(),
+            OpencodeField::Selection => scope.opencode_selection_model.is_some(),
+        }
+    }
+
+    fn own_model(self, scope: &Scope) -> Option<&OpencodeModel> {
+        match self {
+            OpencodeField::Drafting => scope.opencode_drafting_model.as_ref()?.model(),
+            OpencodeField::Selection => scope.opencode_selection_model.as_ref()?.model(),
+        }
+    }
+
+    /// The model the field resolves to; `None` follows the session.
+    fn model(self, resolved: &Resolved) -> Option<&OpencodeModel> {
+        match self {
+            OpencodeField::Drafting => resolved.opencode_drafting_model.value.model(),
+            OpencodeField::Selection => resolved.opencode_selection_model.value.model(),
+        }
+    }
+
+    fn source(self, resolved: &Resolved) -> Source {
+        match self {
+            OpencodeField::Drafting => resolved.opencode_drafting_model.source,
+            OpencodeField::Selection => resolved.opencode_selection_model.source,
+        }
+    }
+
+    fn follows(self) -> &'static str {
+        match self {
+            OpencodeField::Drafting => "Same as session",
+            OpencodeField::Selection => "Same as drafting",
+        }
+    }
+
+    fn label(self, resolved: &Resolved) -> SharedString {
+        match self.model(resolved) {
+            Some(model) => opencode_ref(model).to_string().into(),
+            None => self.follows().into(),
+        }
+    }
+
+    /// Sets the field in `scope`; `None` follows.
+    fn set(self, scope: &mut Scope, model: Option<OpencodeModel>) {
+        match self {
+            OpencodeField::Drafting => {
+                scope.opencode_drafting_model = Some(match model {
+                    Some(model) => OpencodeDraftingModel::Model(model),
+                    None => OpencodeDraftingModel::Session,
+                })
+            }
+            OpencodeField::Selection => {
+                scope.opencode_selection_model = Some(match model {
+                    Some(model) => OpencodeSelectionModel::Model(model),
+                    None => OpencodeSelectionModel::Drafting,
+                })
+            }
+        }
+    }
+
+    fn reset(self, scope: &mut Scope) {
+        match self {
+            OpencodeField::Drafting => scope.opencode_drafting_model = None,
+            OpencodeField::Selection => scope.opencode_selection_model = None,
+        }
+    }
+}
+
+/// What a variant field shows: the variant, else the model's default.
+fn variant_label(variant: Option<&str>) -> SharedString {
+    variant.unwrap_or("Default").to_owned().into()
 }
 
 /// The Claude Code models the model menus offer, by `--model` alias.
@@ -216,6 +302,12 @@ enum Choice {
     Handoff(Handoff),
     ClaudeDrafting(ClaudeDraftingModel),
     ClaudeSelection(ClaudeSelectionModel),
+    /// Follow the session's model (drafting) or the drafting model
+    /// (selection).
+    OpencodeFollow(OpencodeField),
+    OpencodeChooseModel(OpencodeField),
+    /// A variant of the field's model; `None` is the model's default.
+    OpencodeVariant(OpencodeField, Option<String>),
 }
 
 pub struct SettingsWindow {
@@ -225,7 +317,10 @@ pub struct SettingsWindow {
     home: PathBuf,
     focus_handle: FocusHandle,
     menu: Option<(Field, Vec<MenuItem<Choice>>)>,
-    picker: Option<(ModelField, Entity<ModelPicker>, Subscription)>,
+    /// The model picker open under a `Field::Model` or `Field::Opencode`.
+    picker: Option<(Field, Entity<ModelPicker>, Subscription)>,
+    /// Follows opencode's model list once the window asked for it.
+    opencode_catalog: Option<Subscription>,
     instructions: Entity<Editor>,
     action_editor: Option<selection_actions::ActionEditor>,
     /// What pi reads in the current rule's directory.
@@ -275,6 +370,7 @@ impl SettingsWindow {
             focus_handle,
             menu: None,
             picker: None,
+            opencode_catalog: None,
             instructions,
             action_editor: None,
             pi_reads: None,
@@ -435,6 +531,9 @@ impl SettingsWindow {
             return cx.notify();
         }
         self.picker = None;
+        if let Field::OpencodeVariant(_) = field {
+            self.opencode_catalog(cx);
+        }
         let items = self.menu_items(field, cx);
         self.menu = Some((field, items));
         cx.notify();
@@ -490,7 +589,11 @@ impl SettingsWindow {
                     claude_selection_label(&inherited.claude_selection_model.value),
                     own.claude_selection_model.is_none(),
                 ),
-                Field::Thinking(_) | Field::ContextFiles | Field::Alternatives => return None,
+                Field::Opencode(field) => (field.label(inherited), !field.is_set(&own)),
+                Field::Thinking(_)
+                | Field::OpencodeVariant(_)
+                | Field::ContextFiles
+                | Field::Alternatives => return None,
             };
             Some(item(
                 format!("Inherit ({value})").into(),
@@ -655,6 +758,57 @@ impl SettingsWindow {
                     ));
                 }
             }
+            Field::Opencode(field) => {
+                let follows = match is_rule {
+                    true => field.is_set(&own) && field.own_model(&own).is_none(),
+                    false => field.model(&resolved).is_none(),
+                };
+                items.push(item(
+                    field.follows().into(),
+                    follows,
+                    Choice::OpencodeFollow(field),
+                ));
+                if let Some(model) = field.own_model(&own) {
+                    items.push(item(
+                        opencode_ref(model).to_string().into(),
+                        true,
+                        Choice::OpencodeChooseModel(field),
+                    ));
+                }
+                items.push(item(
+                    "Choose model…".into(),
+                    false,
+                    Choice::OpencodeChooseModel(field),
+                ));
+            }
+            Field::OpencodeVariant(field) => {
+                let current = field.model(&resolved);
+                let variant = current.and_then(|model| model.variant.clone());
+                let mut variants = vec![None];
+                if let Some(model) = current
+                    && let Some(catalog) = OpencodeCatalog::existing(cx)
+                {
+                    variants.extend(
+                        catalog
+                            .read(cx)
+                            .variants(&opencode_ref(model))
+                            .iter()
+                            .cloned()
+                            .map(Some),
+                    );
+                }
+                // One the list doesn't have, or before it loads.
+                if !variants.contains(&variant) {
+                    variants.push(variant.clone());
+                }
+                for choice in variants {
+                    items.push(item(
+                        variant_label(choice.as_deref()),
+                        choice == variant,
+                        Choice::OpencodeVariant(field, choice),
+                    ));
+                }
+            }
             Field::ContextFiles => {}
         }
         items
@@ -705,6 +859,14 @@ impl SettingsWindow {
             Choice::ClaudeSelection(model) => {
                 self.update_scope(|scope| scope.claude_selection_model = Some(model), cx)
             }
+            Choice::OpencodeFollow(field) => self.update_scope(|scope| field.set(scope, None), cx),
+            Choice::OpencodeChooseModel(field) => self.open_opencode_picker(field, window, cx),
+            Choice::OpencodeVariant(field, variant) => {
+                if let Some(model) = field.model(&self.resolved(cx)).cloned() {
+                    let model = OpencodeModel { variant, ..model };
+                    self.update_scope(|scope| field.set(scope, Some(model)), cx);
+                }
+            }
             Choice::Alternatives(count) => self.update(
                 |settings| {
                     settings.alternatives =
@@ -741,6 +903,7 @@ impl SettingsWindow {
                 Field::Handoff => scope.handoff = None,
                 Field::ClaudeDrafting => scope.claude_drafting_model = None,
                 Field::ClaudeSelection => scope.claude_selection_model = None,
+                Field::Opencode(field) | Field::OpencodeVariant(field) => field.reset(scope),
                 Field::ContextFiles => scope.context_files = None,
                 Field::Alternatives => {}
             },
@@ -782,8 +945,78 @@ impl SettingsWindow {
                 },
             );
         window.focus(&picker.focus_handle(cx), cx);
-        self.picker = Some((field, picker, subscription));
+        self.picker = Some((Field::Model(field), picker, subscription));
         cx.notify();
+    }
+
+    fn open_opencode_picker(
+        &mut self,
+        field: OpencodeField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let catalog = self.opencode_catalog(cx);
+        let models = catalog.read(cx).models.clone();
+        let current = field.model(&self.resolved(cx)).map(opencode_ref);
+        let picker = cx.new(|cx| {
+            let mut picker = ModelPicker::new("opencode", models, cx);
+            picker.set_current(current.clone(), cx);
+            picker.set_configured(current, cx);
+            picker
+        });
+        let subscription =
+            cx.subscribe_in(
+                &picker,
+                window,
+                move |this, _, event, window, cx| match event {
+                    PickerEvent::Picked(picked) => {
+                        // The variant carries over when the new model has it.
+                        let variant = field
+                            .model(&this.resolved(cx))
+                            .and_then(|model| model.variant.clone())
+                            .filter(|variant| {
+                                OpencodeCatalog::global(cx)
+                                    .read(cx)
+                                    .variants(picked)
+                                    .contains(variant)
+                            });
+                        let model = OpencodeModel {
+                            provider: picked.provider.clone(),
+                            id: picked.id.clone(),
+                            variant,
+                        };
+                        this.update_scope(|scope| field.set(scope, Some(model)), cx);
+                        this.close_picker(window, cx);
+                    }
+                    PickerEvent::Dismissed => this.close_picker(window, cx),
+                    PickerEvent::Retry => {
+                        OpencodeCatalog::global(cx).update(cx, |catalog, cx| catalog.reload(cx));
+                    }
+                },
+            );
+        window.focus(&picker.focus_handle(cx), cx);
+        self.picker = Some((Field::Opencode(field), picker, subscription));
+        cx.notify();
+    }
+
+    /// opencode's model list, listed the first time it's asked for, which
+    /// the window then follows.
+    fn opencode_catalog(&mut self, cx: &mut Context<Self>) -> Entity<OpencodeCatalog> {
+        let catalog = OpencodeCatalog::global(cx);
+        if self.opencode_catalog.is_none() {
+            self.opencode_catalog = Some(cx.observe(&catalog, |this, catalog, cx| {
+                if let Some((Field::Opencode(_), picker, _)) = &this.picker {
+                    let models = catalog.read(cx).models.clone();
+                    picker.update(cx, |picker, cx| picker.set_models(models, cx));
+                }
+                if let Some((field @ Field::OpencodeVariant(_), _)) = this.menu {
+                    let items = this.menu_items(field, cx);
+                    this.menu = Some((field, items));
+                }
+                cx.notify();
+            }));
+        }
+        catalog
     }
 
     /// The thinking level a newly picked model starts on: the field's
@@ -808,7 +1041,7 @@ impl SettingsWindow {
     }
 
     fn refresh_picker_models(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, picker, _)) = &self.picker {
+        if let Some((Field::Model(_), picker, _)) = &self.picker {
             let (_, models) = self.profile_models(&self.profile_dir(&self.resolved(cx)), cx);
             picker.update(cx, |picker, cx| picker.set_models(models, cx));
         }
@@ -911,6 +1144,11 @@ fn pick_folder(prompt: &'static str, cx: &App) -> impl Future<Output = Option<Pa
 
 fn model_ref(model: &ModelOverride) -> ModelRef {
     ModelRef::new(&model.provider, &model.model_id)
+}
+
+/// An opencode model as the picker lists it, without its variant.
+fn opencode_ref(model: &OpencodeModel) -> ModelRef {
+    ModelRef::new(&model.provider, &model.id)
 }
 
 fn instructions_style(palette: &Palette) -> EditorStyle {
@@ -1172,7 +1410,7 @@ impl SettingsWindow {
         let picker = self
             .picker
             .as_ref()
-            .filter(|(open, ..)| Field::Model(*open) == field)
+            .filter(|(open, ..)| *open == field)
             .map(|(_, picker, _)| picker.clone());
         div()
             .relative()
@@ -1380,7 +1618,102 @@ impl SettingsWindow {
         }
         form.push(group_title(c, "Claude Code").into_any_element());
         form.push(group(c, vec![claude_drafting, claude_selection]).into_any_element());
+        let opencode_drafting =
+            self.opencode_row(OpencodeField::Drafting, own, resolved, inherited, cx);
+        let opencode_selection =
+            self.opencode_row(OpencodeField::Selection, own, resolved, inherited, cx);
+        form.push(group_title(c, "OpenCode").into_any_element());
+        form.push(group(c, vec![opencode_drafting, opencode_selection]).into_any_element());
         form
+    }
+
+    /// A row of opencode's models, as [`Self::model_row`] for pi's, with the
+    /// model's variant in place of a thinking level.
+    fn opencode_row(
+        &self,
+        field: OpencodeField,
+        own: &Scope,
+        resolved: &Resolved,
+        inherited: Option<&Resolved>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = &Colors::get(cx);
+        let (title, desc) = match field {
+            OpencodeField::Drafting => ("Drafting model", "Chat and draft edits"),
+            OpencodeField::Selection => (
+                "Selection model",
+                "Alternatives and actions on selected text",
+            ),
+        };
+        let set = field.is_set(own);
+        let model = field.model(resolved);
+        let mut notes = vec![description(c, desc)];
+        match model {
+            None => notes.push(
+                div()
+                    .mt(px(2.))
+                    .child(source_tag(c, "Keeps the prompt cache", true))
+                    .into_any_element(),
+            ),
+            Some(model) => {
+                let listed = OpencodeCatalog::existing(cx)
+                    .and_then(|catalog| catalog.read(cx).models.loaded().map(<[_]>::to_vec));
+                if let Some(list) = listed
+                    && availability(Some(&list), &opencode_ref(model)) == Availability::Missing
+                {
+                    notes.push(warning(
+                        c,
+                        format!("{} isn't available in opencode", opencode_ref(model)),
+                    ));
+                } else if field == OpencodeField::Drafting {
+                    notes.push(description(
+                        c,
+                        "New drafts switch to this model, so their first reply re-reads the \
+                         conversation without the cache",
+                    ));
+                }
+            }
+        }
+        let variant = match model {
+            Some(model) => self
+                .popup(
+                    Field::OpencodeVariant(field),
+                    variant_label(model.variant.as_deref()),
+                    !set && inherited.is_some(),
+                    Some(96.),
+                    cx,
+                )
+                .into_any_element(),
+            None => div()
+                .w(px(96.))
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .px(px(8.))
+                .text_color(c.faint)
+                .child("—")
+                .into_any_element(),
+        };
+        self.scoped_row(
+            Field::Opencode(field),
+            title,
+            notes,
+            set,
+            inherited.map(|i| field.source(i)),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(self.popup(
+                    Field::Opencode(field),
+                    field.label(resolved),
+                    !set,
+                    Some(190.),
+                    cx,
+                ))
+                .child(variant),
+            cx,
+        )
     }
 
     fn claude_drafting_row(

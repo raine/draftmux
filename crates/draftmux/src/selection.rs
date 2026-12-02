@@ -49,7 +49,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use draftmux_claude_rpc::{DraftSession, Oneshot};
-use draftmux_opencode_rpc::{CommandFactory, OpencodeAgent};
+use draftmux_opencode_rpc::{CommandFactory, ModelRef, OpencodeAgent};
 use draftmux_pi_rpc::ThinkingLevel;
 use draftmux_storage::{Backend as DraftBackend, Meta, Target};
 use serde::Deserialize;
@@ -201,6 +201,8 @@ pub enum Backend {
         env: Vec<(OsString, OsString)>,
         /// The draft's session ID.
         session: String,
+        /// The draft's selection model; none answers on the session's own.
+        model: Option<ModelRef>,
         /// The chat's agent for the draft, whose server takes the call.
         live: Option<Arc<OpencodeAgent>>,
     },
@@ -533,8 +535,14 @@ fn run_with_usage(
     mut preview: impl FnMut(Vec<String>),
 ) -> Result<Vec<String>, String> {
     let prompt = prompt(request, config.alternatives)?;
-    if let Backend::Opencode { env, session, live } = backend {
-        return run_opencode(env, session, live, prompt, request, config, cancel);
+    if let Backend::Opencode {
+        env,
+        session,
+        model,
+        live,
+    } = backend
+    {
+        return run_opencode(env, session, model, live, prompt, request, config, cancel);
     }
     let key = key(&backend, &request.cwd, config)?;
     let summary = match &backend {
@@ -622,12 +630,15 @@ fn run_with_usage(
 }
 
 /// [`run`] on opencode: `prompt` answered from `session` on `live`'s
-/// server, else on a server started for the call with `env`. Cancelling
-/// returns at once; the answer, when it comes, is dropped, and a server
-/// started for the call stops then.
+/// server, else on a server started for the call with `env`. With `model`,
+/// a temporary copy of the session switched to it answers and is deleted
+/// afterwards. Cancelling returns at once; the answer, when it comes, is
+/// dropped, and a server started for the call stops then.
+#[allow(clippy::too_many_arguments)]
 fn run_opencode(
     env: Vec<(OsString, OsString)>,
     session: String,
+    model: Option<ModelRef>,
     live: Option<Arc<OpencodeAgent>>,
     prompt: String,
     request: &Request,
@@ -636,6 +647,10 @@ fn run_opencode(
 ) -> Result<Vec<String>, String> {
     let name = Agent::Opencode.name();
     let on_live = live.is_some();
+    let on_model = model.as_ref().map_or_else(
+        || "the session's model".to_owned(),
+        |model| format!("{}/{}", model.provider, model.id),
+    );
     let command: Option<CommandFactory> = match live {
         Some(_) => None,
         None => {
@@ -650,12 +665,18 @@ fn run_opencode(
         .name("opencode-selection".into())
         .spawn(move || {
             let answer = match (live, command) {
-                (Some(agent), _) => futures::executor::block_on(agent.generate(prompt, TIMEOUT))
-                    .map_err(|err| err.to_string()),
-                (None, Some(command)) => {
-                    draftmux_opencode_rpc::generate(&command, &session, &prompt, TIMEOUT)
+                (Some(agent), _) => {
+                    futures::executor::block_on(agent.generate(model, prompt, TIMEOUT))
                         .map_err(|err| err.to_string())
                 }
+                (None, Some(command)) => draftmux_opencode_rpc::generate(
+                    &command,
+                    &session,
+                    model.as_ref(),
+                    &prompt,
+                    TIMEOUT,
+                )
+                .map_err(|err| err.to_string()),
                 (None, None) => unreachable!(),
             };
             let _ = tx.send(answer);
@@ -674,7 +695,7 @@ fn run_opencode(
         }
     };
     eprintln!(
-        "{} draftmux: selection call on {name} {} in {:.1?}{}",
+        "{} draftmux: selection call on {name} {} with {on_model} in {:.1?}{}",
         crate::diagnostics::timestamp(),
         if on_live {
             "on the chat's server"
@@ -2217,6 +2238,7 @@ exit {status}
         let backend = Backend::Opencode {
             env,
             session: "ses_d".into(),
+            model: None,
             live: None,
         };
         let request = Request {
@@ -2312,21 +2334,41 @@ exit {status}
                 Action::Alternatives,
             )
         };
-        let result = run(
-            Backend::Opencode {
-                env,
-                session,
-                live: None,
-            },
-            &request,
-            &SelectionConfig::default(),
-            tmp.path(),
-            None,
-            &AtomicBool::new(false),
-            |_| {},
-        );
-        let options = result.unwrap();
+        let run_on = |model: Option<ModelRef>| {
+            run(
+                Backend::Opencode {
+                    env: env.clone(),
+                    session: session.clone(),
+                    model,
+                    live: None,
+                },
+                &request,
+                &SelectionConfig::default(),
+                tmp.path(),
+                None,
+                &AtomicBool::new(false),
+                |_| {},
+            )
+        };
+        let options = run_on(None).unwrap();
         eprintln!("alternatives: {options:?}");
         assert!(!options.is_empty());
+
+        // On a selection model. Free models come and go upstream, so the
+        // first one that answers.
+        let models = draftmux_opencode_rpc::models(&factory, Duration::from_secs(60)).unwrap();
+        let answered = models
+            .iter()
+            .filter(|m| m.provider == "opencode" && m.id.ends_with("-free") && m.id != model.id)
+            .find_map(|other| {
+                let options = run_on(Some(ModelRef {
+                    provider: other.provider.clone(),
+                    id: other.id.clone(),
+                    variant: None,
+                }));
+                eprintln!("on {}: {options:?}", other.id);
+                options.ok().filter(|options| !options.is_empty())
+            });
+        assert!(answered.is_some(), "no other free model answered");
     }
 }

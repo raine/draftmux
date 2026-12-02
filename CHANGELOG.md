@@ -9,7 +9,8 @@
 - New: Hand drafts off from opencode with `@draftmux` and polish them in
   Draftmux. Each draft continues your conversation in an archived fork of the
   session, and `draftmux skill install` covers opencode too. Needs opencode 2
-  or later; see the README for how Draftmux finds it.
+  or later; see the README for how Draftmux finds it. Settings › Agent has an
+  OpenCode section for the drafting and selection models, per directory too.
 
 ## v0.8.0 (2026-11-27)
 
