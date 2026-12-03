@@ -5,10 +5,13 @@
 //!
 //! [`transcript`] reduces the events and history to the items the chat
 //! shows, and [`quote`] is the selection format Draftmux puts in prompts.
+//! [`draft`] is what adapters tell the model about the draft and how they
+//! keep its writes to it.
 //!
 //! The crate doesn't depend on gpui: requests return futures and events
 //! arrive as a stream, both usable from gpui's executors.
 
+pub mod draft;
 pub mod quote;
 pub mod transcript;
 

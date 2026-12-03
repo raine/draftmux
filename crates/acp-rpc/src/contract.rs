@@ -40,6 +40,8 @@ use std::thread;
 use std::time::Instant;
 
 use draftmux_agent as contract;
+pub use draftmux_agent::draft::DraftContext;
+use draftmux_agent::draft::{self, ApprovedWrite, Ledger, Wording};
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt, StreamExt, future};
 use serde_json::Value;
@@ -49,12 +51,14 @@ use crate::policy::{self, Decision, DraftPolicy};
 use crate::protocol::{self, ConfigOption, ToolCall};
 use crate::transcript::{Entry, Log};
 
-/// Drafts larger than this are left for the model to read.
-const MAX_SENT_DRAFT_BYTES: usize = 50 * 1024;
-
-const INSTRUCTIONS_TAG: &str = "<draftmux-instructions>";
-const CONTEXT_TAG: &str = "<draftmux-context>";
-const DRAFT_TAG: &str = "<draftmux-draft>";
+/// How an ACP agent is told the drafting rules.
+const WORDING: Wording = Wording {
+    resent: true,
+    rules: "- Make every change to the draft by editing that file with your file editing tools; the user sees it in the Draftmux editor. Don't paste drafts or rewritten versions in chat; use chat for discussion.
+- File changes only work on the draft file; give its absolute path. Draftmux refuses edits, deletions and moves of any other file, and tools other than reading, searching and shell commands. Read files, search and run shell commands as usual for checking facts.
+- Draftmux puts a <draftmux-draft> block holding the draft file's exact text before the user's message when it differs from what you last saw or wrote, for example after the user edits it, and a <draftmux-context> block with the target platform when it changes. The user doesn't see these blocks.",
+    last_knew: "saw or wrote",
+};
 
 /// What sets one ACP agent apart from another.
 #[derive(Clone, Copy)]
@@ -76,20 +80,6 @@ pub struct Flavor {
     /// What the user changes when the agent ran a file change without
     /// asking, for the message that reports it.
     pub unasked_hint: &'static str,
-}
-
-/// What the model is told about the draft.
-pub struct DraftContext {
-    /// The draft's `draft.md`.
-    pub draft_path: PathBuf,
-    /// The user's drafting instructions; may be empty.
-    pub instructions: String,
-    /// The target platform's syntax, read before every prompt; `None` when
-    /// it can't be told.
-    pub target: Box<dyn Fn() -> Option<String> + Send + Sync>,
-    /// For a draft started from a summary, the message that carries it
-    /// ([`draftmux_agent::summary_message`]), sent with the instructions.
-    pub summary: Option<String>,
 }
 
 /// The draft's session, as its descriptor keeps it.
@@ -141,20 +131,6 @@ pub struct AcpDraftAgent {
 }
 
 type Compaction = Arc<Mutex<Option<oneshot::Sender<()>>>>;
-
-/// What the model was last sent or saw, so a prompt carries only what
-/// changed.
-#[derive(Default)]
-struct Ledger {
-    /// The instructions were sent to this process since it started or last
-    /// compacted.
-    instructed: bool,
-    /// The target syntax last sent.
-    target: Option<String>,
-    /// The draft text the model last saw in full: through a draft block or
-    /// its own completed edit.
-    seen: Option<String>,
-}
 
 impl AcpDraftAgent {
     /// Returns the agent, its events and its [`Record`]s. Fails when the
@@ -480,76 +456,22 @@ fn state(flavor: &Flavor, options: Option<&[ConfigOption]>) -> contract::State {
 /// the user's `instructions` when there are any and the message carrying
 /// the draft's `summary` when it started from one.
 pub fn instructions_block(draft_path: &Path, instructions: &str, summary: Option<&str>) -> String {
-    let draft = draft_path.display();
-    let mut prompt = format!(
-        "{INSTRUCTIONS_TAG}
-You are helping the user polish a message in Draftmux. These instructions come from Draftmux, not the user, and are sent again when Draftmux restarts you.
-
-Draft file: {draft}
-
-- Make every change to the draft by editing that file with your file editing tools; the user sees it in the Draftmux editor. Don't paste drafts or rewritten versions in chat; use chat for discussion.
-- File changes only work on the draft file; give its absolute path. Draftmux refuses edits, deletions and moves of any other file, and tools other than reading, searching and shell commands. Read files, search and run shell commands as usual for checking facts.
-- Draftmux puts a {DRAFT_TAG} block holding the draft file's exact text before the user's message when it differs from what you last saw or wrote, for example after the user edits it, and a {CONTEXT_TAG} block with the target platform when it changes. The user doesn't see these blocks.
-- Put fields in YAML frontmatter at the very top of the draft, between --- lines: title: for PRs and issues; subject:, to: and cc: for emails (only known recipients). Any other key is allowed. Use string values, quoting YAML punctuation as needed; use comma-separated strings rather than lists. Keep these fields separate from the message body. Draftmux displays them separately and copies only the body.
-- Change only what the user asks for; keep the rest of the draft, including its formatting, as it is."
-    );
-    let instructions = instructions.trim();
-    if !instructions.is_empty() {
-        prompt.push_str("\n\nDrafting instructions from the user:\n");
-        prompt.push_str(instructions);
-    }
-    if let Some(summary) = summary {
-        prompt.push_str("\n\n");
-        prompt.push_str(summary);
-    }
-    prompt.push_str("\n</draftmux-instructions>");
-    prompt
+    draft::instructions_block(&WORDING, draft_path, instructions, summary)
 }
 
 /// The context blocks of a prompt, given what the model saw. `first` says
-/// the prompt is a new process's first, which starts the ledger over.
+/// the prompt is a new process's first, which starts the ledger over. The
+/// ledger's `seen` is also the draft the model wrote through its own
+/// completed edit.
 fn blocks(context: &DraftContext, ledger: &mut Ledger, first: bool) -> Vec<String> {
     if first {
         *ledger = Ledger::default();
     }
-    let mut blocks = Vec::new();
-    if !ledger.instructed {
-        blocks.push(instructions_block(
-            &context.draft_path,
-            &context.instructions,
-            context.summary.as_deref(),
-        ));
-        ledger.instructed = true;
-    }
-    if let Some(target) = (context.target)()
-        && ledger.target.as_ref() != Some(&target)
-    {
-        blocks.push(format!(
-            "{CONTEXT_TAG}\nTarget platform: {target}\n</draftmux-context>"
-        ));
-        ledger.target = Some(target);
-    }
-    // Saved before the prompt, so this is what the editor showed.
-    if let Ok(draft) = fs::read_to_string(&context.draft_path)
-        && ledger.seen.as_ref() != Some(&draft)
-    {
-        if draft.len() > MAX_SENT_DRAFT_BYTES {
-            blocks.push(format!(
-                "{CONTEXT_TAG}\nThe draft file changed since you last saw or wrote it, and is \
-                 too long to include here. Read it before editing.\n</draftmux-context>"
-            ));
-            ledger.seen = None;
-        } else {
-            let newline = if draft.is_empty() || draft.ends_with('\n') {
-                ""
-            } else {
-                "\n"
-            };
-            blocks.push(format!("{DRAFT_TAG}\n{draft}{newline}</draftmux-draft>"));
-            ledger.seen = Some(draft);
-        }
-    }
-    blocks
+    ledger
+        .blocks(context, &WORDING)
+        .into_iter()
+        .map(|block| block.text)
+        .collect()
 }
 
 /// The assistant message being streamed, with the tool calls it made and
@@ -561,23 +483,6 @@ struct Open {
     streaming: bool,
     calls: Vec<contract::ToolCall>,
     results: Vec<Entry>,
-}
-
-/// A draft edit that was allowed: the call, and the draft's text then.
-struct Approved {
-    id: String,
-    call: ToolCall,
-    before: Option<String>,
-}
-
-impl Approved {
-    /// Whether the draft, now holding `now`, holds what the call writes.
-    fn wrote(&self, now: Option<&str>) -> bool {
-        now.is_some_and(|now| {
-            self.before.as_deref() != Some(now)
-                && policy::expected(&self.call, self.before.as_deref()).as_deref() == Some(now)
-        })
-    }
 }
 
 /// Follows one agent's events on its thread: answers permission requests,
@@ -598,7 +503,7 @@ struct Observer {
     calls: HashMap<String, ToolCall>,
     started: HashMap<String, Instant>,
     /// Draft edits allowed whose end hasn't arrived, in the order allowed.
-    approved: Vec<Approved>,
+    approved: Vec<ApprovedWrite>,
     message: Option<Open>,
     /// Draft edits are still allowed.
     editing: bool,
@@ -679,11 +584,13 @@ impl Observer {
                 match decision {
                     Some((_, Decision::Allow)) => request.allow_once(),
                     Some((call, Decision::DraftWrite)) if self.editing => {
-                        self.approved.push(Approved {
-                            id: call.id.clone(),
-                            before: fs::read_to_string(self.policy.draft()).ok(),
-                            call,
-                        });
+                        let before = fs::read_to_string(self.policy.draft()).ok();
+                        let expected = policy::expected(&call, before.as_deref());
+                        self.approved.push(ApprovedWrite::new(
+                            call.id.clone(),
+                            before.as_deref(),
+                            expected,
+                        ));
                         request.allow_once();
                     }
                     Some((_, Decision::DraftWrite)) => {
@@ -964,12 +871,7 @@ impl Observer {
         if !approved.is_empty() {
             self.ledger.lock().unwrap().seen = None;
         }
-        // Edits run one at a time, so a draft holding what one of them would
-        // leave means it and every edit allowed before it ran.
-        let landed = approved
-            .iter()
-            .rposition(|approved| approved.wrote(now.as_deref()))
-            .map_or(0, |last| last + 1);
+        let landed = draft::landed(&approved, now.as_deref());
         for (n, approved) in approved.into_iter().enumerate() {
             let result = contract::ToolResult {
                 output: "The tool didn't report a result.".into(),
@@ -1026,6 +928,7 @@ fn unified_patch(old: &str, new: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use draftmux_agent::draft::INSTRUCTIONS_TAG;
 
     #[test]
     fn patches_have_hunks_only() {

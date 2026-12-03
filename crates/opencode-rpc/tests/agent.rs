@@ -75,12 +75,11 @@ impl Harness {
         };
         let context = DraftContext {
             draft_path: draft,
-            directory: repo,
             instructions: "Be brief.".into(),
             target: Box::new(|| Some("plain text".into())),
             summary: None,
         };
-        let (agent, events) = OpencodeAgent::new(spec, config, context).unwrap();
+        let (agent, events) = OpencodeAgent::new(spec, config, context, &repo).unwrap();
         Self {
             agent,
             events,

@@ -8,7 +8,9 @@
 //! which ends with the agent.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use draftmux_agent::draft::DraftFile;
 
 use crate::protocol::ToolCall;
 
@@ -25,30 +27,18 @@ pub(crate) enum Decision {
 /// The draft file of one agent, as located when the agent was made.
 #[derive(Debug)]
 pub(crate) struct DraftPolicy {
-    /// The path the draft is known by, for messages.
-    draft: PathBuf,
-    /// The draft's directory resolved, with the file name. Storage replaces
-    /// `draft.md` by renaming over it, so the draft is always the regular
-    /// file at this path; a symlink there isn't the draft.
-    pinned: PathBuf,
+    draft: DraftFile,
 }
 
 impl DraftPolicy {
     pub(crate) fn new(draft: &Path) -> io::Result<Self> {
-        let (Some(dir), Some(name)) = (draft.parent(), draft.file_name()) else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{} isn't a file path", draft.display()),
-            ));
-        };
         Ok(Self {
-            draft: draft.to_path_buf(),
-            pinned: dir.canonicalize()?.join(name),
+            draft: DraftFile::new(draft)?,
         })
     }
 
     pub(crate) fn draft(&self) -> &Path {
-        &self.draft
+        self.draft.path()
     }
 
     /// Decides `call` by its kind and the paths it names.
@@ -60,7 +50,7 @@ impl DraftPolicy {
                 if paths.is_empty() {
                     return Decision::Deny(format!(
                         "Draftmux: file changes need the absolute path of the draft file {}.",
-                        self.draft.display()
+                        self.draft().display()
                     ));
                 }
                 match paths.iter().find(|path| !self.is_draft(path)) {
@@ -69,47 +59,28 @@ impl DraftPolicy {
                         "Draftmux: file changes are limited to the draft file {}; \"{path}\" is \
                          outside it. Give the draft's absolute path, and read or search other \
                          files instead of changing them.",
-                        self.draft.display()
+                        self.draft().display()
                     )),
                 }
             }
             "delete" | "move" => Decision::Deny(format!(
                 "Draftmux: files can't be deleted or moved in this draft; only the draft file {} \
                  can be changed.",
-                self.draft.display()
+                self.draft().display()
             )),
             _ => Decision::Deny(format!(
                 "Draftmux: {} isn't available in this draft. Read and search files, run shell \
                  commands, and change the draft file {}.",
                 call.name.as_deref().unwrap_or(&call.title),
-                self.draft.display()
+                self.draft().display()
             )),
         }
     }
 
-    /// Whether `path`, as a tool was given it, names the draft file: an
-    /// absolute path that resolves to it, through symlinked directories,
-    /// `..` or a different letter case where the file system ignores case.
+    /// Whether `path`, as a tool was given it, names the draft file
+    /// ([`DraftFile::is_draft`]).
     pub(crate) fn is_draft(&self, path: &str) -> bool {
-        let path = Path::new(path);
-        if !path.is_absolute() {
-            return false;
-        }
-        let resolved = match path.canonicalize() {
-            Ok(resolved) => resolved,
-            // Something is there that doesn't resolve, such as a dangling
-            // symlink.
-            Err(_) if path.symlink_metadata().is_ok() => return false,
-            // A draft that doesn't exist yet: its directory must.
-            Err(_) => match (path.parent(), path.file_name()) {
-                (Some(dir), Some(name)) => match dir.canonicalize() {
-                    Ok(dir) => dir.join(name),
-                    Err(_) => return false,
-                },
-                _ => return false,
-            },
-        };
-        resolved == self.pinned
+        self.draft.is_draft(path)
     }
 }
 
@@ -162,8 +133,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
 
     struct Fixture {
         _tmp: tempfile::TempDir,
@@ -265,29 +235,6 @@ mod tests {
             f.policy.decide(&call("edit", &[&draft])),
             Decision::DraftWrite
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_symlink_at_the_draft_path_is_not_the_draft() {
-        let f = fixture();
-        let dir = f.root.join("drafts/one");
-        let elsewhere = f.root.join("elsewhere.md");
-        fs::write(&elsewhere, "other\n").unwrap();
-        fs::remove_file(dir.join("draft.md")).unwrap();
-        symlink(&elsewhere, dir.join("draft.md")).unwrap();
-        for path in [dir.join("draft.md"), elsewhere] {
-            assert!(matches!(
-                f.policy.decide(&call("edit", &[&path])),
-                Decision::Deny(_)
-            ));
-        }
-    }
-
-    #[test]
-    fn a_draft_whose_directory_is_gone_is_an_error() {
-        assert!(DraftPolicy::new(Path::new("/nonexistent/one/draft.md")).is_err());
-        assert!(DraftPolicy::new(Path::new("/")).is_err());
     }
 
     fn diff(old: Option<&str>, new: &str, input: serde_json::Value) -> ToolCall {

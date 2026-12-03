@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use draftmux_acp_rpc::AcpDraftAgent;
+use draftmux_agent::draft::DraftContext;
 use draftmux_agent::quote::{self, Quote};
 use draftmux_agent::transcript::Item;
 use draftmux_agent::{Agent, Content, Event, Events, content_text};
@@ -34,7 +35,7 @@ use draftmux_chat_ui::{
     COMPOSER_RADIUS, Chat, ChatHost, StartedAgent, SwitchOffer, chat_model, close_button,
     quote_label,
 };
-use draftmux_claude_rpc::{ClaudeAgent, DraftContext, DraftSession};
+use draftmux_claude_rpc::{ClaudeAgent, DraftSession};
 use draftmux_pi_rpc::{DraftExtension, LaunchSpec, PiAgent};
 use draftmux_storage::{
     AgySession, Backend, ClaudeSession, Draft, OpencodeSession, PiSession, SourceKind, Store,
@@ -1064,12 +1065,7 @@ fn agy_agent(
         thinking: agy.thought_level.clone(),
         transcript: agy_transcript(draft, agy),
     };
-    let context = draftmux_acp_rpc::DraftContext {
-        draft_path: draft.draft_path(),
-        instructions: draft.meta.settings.instructions.clone().unwrap_or_default(),
-        target: Box::new(target_syntax(draft)),
-        summary: summary_message(draft),
-    };
+    let context = draft_context(draft);
     let (agent, events, records) =
         AcpDraftAgent::new(session, draftmux_acp_rpc::agy::FLAVOR, AGY_CONFIG, context)?;
     Ok((Arc::new(agent), events, records))
@@ -1109,14 +1105,19 @@ fn claude_agent(
         permission_prompt: false,
         system_prompt: None,
     };
-    let context = DraftContext {
+    let context = draft_context(draft);
+    let (agent, events, records) = ClaudeAgent::new(spec, CLAUDE_CONFIG, context)?;
+    Ok((Arc::new(agent), events, records))
+}
+
+/// What `draft`'s agent is told about it.
+fn draft_context(draft: &Draft) -> DraftContext {
+    DraftContext {
         draft_path: draft.draft_path(),
         instructions: draft.meta.settings.instructions.clone().unwrap_or_default(),
         target: Box::new(target_syntax(draft)),
         summary: summary_message(draft),
-    };
-    let (agent, events, records) = ClaudeAgent::new(spec, CLAUDE_CONFIG, context)?;
-    Ok((Arc::new(agent), events, records))
+    }
 }
 
 /// For a draft started from a summary, the message that tells its agent so.
@@ -1149,14 +1150,8 @@ fn opencode_agent(
         request_timeout: REQUEST_TIMEOUT,
         ..Default::default()
     };
-    let context = draftmux_opencode_rpc::DraftContext {
-        draft_path: draft.draft_path(),
-        directory: cwd,
-        instructions: draft.meta.settings.instructions.clone().unwrap_or_default(),
-        target: Box::new(target_syntax(draft)),
-        summary: summary_message(draft),
-    };
-    let (agent, events) = draftmux_opencode_rpc::OpencodeAgent::new(spec, config, context)?;
+    let context = draft_context(draft);
+    let (agent, events) = draftmux_opencode_rpc::OpencodeAgent::new(spec, config, context, &cwd)?;
     let agent = Arc::new(agent);
     crate::opencode::register(&draft.id, &agent);
     Ok((agent, events))

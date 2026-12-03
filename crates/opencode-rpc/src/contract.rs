@@ -27,12 +27,14 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use draftmux_agent as contract;
+pub use draftmux_agent::draft::DraftContext;
+use draftmux_agent::draft::{BlockKind, Ledger, Wording, is_context_block};
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt, StreamExt, future};
 use serde_json::{Value, json};
@@ -40,33 +42,19 @@ use serde_json::{Value, json};
 use crate::policy::{DraftPaths, draft_rules};
 use crate::{Agent, AgentEvent, Config, Error, LaunchSpec, ModelInfo, ModelRef};
 
-/// Drafts larger than this are left for the model to read.
-const MAX_SENT_DRAFT_BYTES: usize = 50 * 1024;
 /// How many times opencode tries a failing model call again.
 const MAX_RETRIES: u32 = 10;
 
-const INSTRUCTIONS_TAG: &str = "<draftmux-instructions>";
-const CONTEXT_TAG: &str = "<draftmux-context>";
-const DRAFT_TAG: &str = "<draftmux-draft>";
+/// How opencode is told the drafting rules.
+const WORDING: Wording = Wording {
+    resent: false,
+    rules: "- Make every change to the draft by editing that file with the edit or write tool; the user sees it in the Draftmux editor. Don't paste drafts or rewritten versions in chat; use chat for discussion.
+- Edits only work on the draft file; give its absolute path. Reading, searching and shell commands work as usual for checking facts.
+- Draftmux puts a <draftmux-draft> message holding the draft file's exact text before the user's message when it differs from what you last read, edited or wrote, for example after the user edits it, and a <draftmux-context> message with the target platform when it changes. The user doesn't see these messages.",
+    last_knew: "read, edited or wrote",
+};
 /// The metadata key that marks a synthetic message as Draftmux context.
 const METADATA_KEY: &str = "draftmux";
-
-/// What the model is told about the draft.
-pub struct DraftContext {
-    /// The draft's `draft.md`.
-    pub draft_path: PathBuf,
-    /// The session's working directory, which tools resolve relative paths
-    /// against.
-    pub directory: PathBuf,
-    /// The user's drafting instructions; may be empty.
-    pub instructions: String,
-    /// The target platform's syntax, such as "plain text, such as an email
-    /// body", read before every prompt; `None` when it can't be told.
-    pub target: Box<dyn Fn() -> Option<String> + Send + Sync>,
-    /// For a draft started from a summary, the message that carries it
-    /// ([`draftmux_agent::summary_message`]), sent with the rules.
-    pub summary: Option<String>,
-}
 
 /// A draft's opencode [`Agent`] as a [`contract::Agent`].
 pub struct OpencodeAgent {
@@ -84,30 +72,18 @@ pub struct OpencodeAgent {
 /// The waiter of the compaction the user asked for, until it ends.
 type Compaction = Arc<Mutex<Option<oneshot::Sender<()>>>>;
 
-/// What the model was last sent or saw, so a prompt carries only what
-/// changed.
-#[derive(Default)]
-struct Ledger {
-    /// The rules were sent since the agent was made or the session last
-    /// compacted.
-    instructed: bool,
-    /// The target syntax last sent.
-    target: Option<String>,
-    /// The draft text the model last saw in full: through a draft message,
-    /// its own read, or its own successful write.
-    seen: Option<String>,
-}
-
 impl OpencodeAgent {
     /// Like [`Agent::new`], for a draft the agent may edit: the spec's
-    /// permission rules are set here.
+    /// permission rules are set here. `directory` is the session's working
+    /// directory, which tools resolve relative paths against.
     pub fn new(
         mut spec: LaunchSpec,
         config: Config,
         context: DraftContext,
+        directory: &Path,
     ) -> Result<(Self, contract::Events), String> {
-        spec.permissions = draft_rules(&context.draft_path, &context.directory);
-        let paths = DraftPaths::new(&context.draft_path, &context.directory);
+        spec.permissions = draft_rules(&context.draft_path, directory);
+        let paths = DraftPaths::new(&context.draft_path, directory);
         let (agent, mut raw) = Agent::new(spec, config);
         let agent = Arc::new(agent);
         let ledger = Arc::new(Mutex::new(Ledger::default()));
@@ -344,86 +320,28 @@ fn state(model: Option<&ModelRef>) -> contract::State {
     }
 }
 
-/// The rules for the draft at `context.draft_path`, followed by the user's
-/// instructions when there are any and the summary message when the draft
-/// started from one.
-fn instructions(context: &DraftContext) -> String {
-    let draft = context.draft_path.display();
-    let mut text = format!(
-        "{INSTRUCTIONS_TAG}
-You are helping the user polish a message in Draftmux. These instructions come from Draftmux, not the user.
-
-Draft file: {draft}
-
-- Make every change to the draft by editing that file with the edit or write tool; the user sees it in the Draftmux editor. Don't paste drafts or rewritten versions in chat; use chat for discussion.
-- Edits only work on the draft file; give its absolute path. Reading, searching and shell commands work as usual for checking facts.
-- Draftmux puts a {DRAFT_TAG} message holding the draft file's exact text before the user's message when it differs from what you last read, edited or wrote, for example after the user edits it, and a {CONTEXT_TAG} message with the target platform when it changes. The user doesn't see these messages.
-- Put fields in YAML frontmatter at the very top of the draft, between --- lines: title: for PRs and issues; subject:, to: and cc: for emails (only known recipients). Any other key is allowed. Use string values, quoting YAML punctuation as needed; use comma-separated strings rather than lists. Keep these fields separate from the message body. Draftmux displays them separately and copies only the body.
-- Change only what the user asks for; keep the rest of the draft, including its formatting, as it is."
-    );
-    let user = context.instructions.trim();
-    if !user.is_empty() {
-        text.push_str("\n\nDrafting instructions from the user:\n");
-        text.push_str(user);
-    }
-    if let Some(summary) = &context.summary {
-        text.push_str("\n\n");
-        text.push_str(summary);
-    }
-    text.push_str("\n</draftmux-instructions>");
-    text
-}
-
 /// The context messages of a prompt, given what the model saw, each with
-/// the metadata that marks it.
+/// the metadata that marks it. The ledger's `seen` is also the draft the
+/// model saw through its own successful write or whole-file read.
 fn messages(context: &DraftContext, ledger: &mut Ledger) -> Vec<(String, Value)> {
-    let mut messages = Vec::new();
-    if !ledger.instructed {
-        messages.push((instructions(context), json!({METADATA_KEY: "instructions"})));
-        ledger.instructed = true;
-    }
-    if let Some(target) = (context.target)()
-        && ledger.target.as_ref() != Some(&target)
-    {
-        messages.push((
-            format!("{CONTEXT_TAG}\nTarget platform: {target}\n</draftmux-context>"),
-            json!({METADATA_KEY: "context"}),
-        ));
-        ledger.target = Some(target);
-    }
-    // Saved before the prompt, so this is what the editor showed.
-    if let Ok(draft) = fs::read_to_string(&context.draft_path)
-        && ledger.seen.as_ref() != Some(&draft)
-    {
-        let text = if draft.len() > MAX_SENT_DRAFT_BYTES {
-            ledger.seen = None;
-            format!(
-                "{CONTEXT_TAG}\nThe draft file changed since you last read, edited or wrote it, \
-                 and is too long to include here. Read it before editing.\n</draftmux-context>"
-            )
-        } else {
-            let newline = if draft.is_empty() || draft.ends_with('\n') {
-                ""
-            } else {
-                "\n"
+    ledger
+        .blocks(context, &WORDING)
+        .into_iter()
+        .map(|block| {
+            let kind = match block.kind {
+                BlockKind::Instructions => "instructions",
+                BlockKind::Target => "context",
+                BlockKind::Draft => "draft",
             };
-            let text = format!("{DRAFT_TAG}\n{draft}{newline}</draftmux-draft>");
-            ledger.seen = Some(draft);
-            text
-        };
-        messages.push((text, json!({METADATA_KEY: "draft"})));
-    }
-    messages
+            (block.text, json!({METADATA_KEY: kind}))
+        })
+        .collect()
 }
 
 /// Whether a synthetic message is context Draftmux added.
 fn is_context(message: &Value) -> bool {
     message["metadata"][METADATA_KEY].is_string()
-        || message["text"].as_str().is_some_and(|text| {
-            text.starts_with(INSTRUCTIONS_TAG)
-                || text.starts_with(CONTEXT_TAG)
-                || text.starts_with(DRAFT_TAG)
-        })
+        || message["text"].as_str().is_some_and(is_context_block)
 }
 
 /// The Draftmux part of a session's messages: from the first context
@@ -902,7 +820,6 @@ impl Observer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn tool_kinds_follow_opencode_names() {
@@ -1042,11 +959,20 @@ Draft file: /d/draft.md
 - Put fields in YAML frontmatter at the very top of the draft, between --- lines: title: for PRs and issues; subject:, to: and cc: for emails (only known recipients). Any other key is allowed. Use string values, quoting YAML punctuation as needed; use comma-separated strings rather than lists. Keep these fields separate from the message body. Draftmux displays them separately and copies only the body.
 - Change only what the user asks for; keep the rest of the draft, including its formatting, as it is.";
 
+    /// The rules block of `context`, as [`messages`] sends it.
+    fn instructions(context: &DraftContext) -> String {
+        draftmux_agent::draft::instructions_block(
+            &WORDING,
+            &context.draft_path,
+            &context.instructions,
+            context.summary.as_deref(),
+        )
+    }
+
     /// A context for the draft at `draft` with `instructions` and `summary`.
     fn golden_context(draft: &Path, instructions: &str, summary: Option<&str>) -> DraftContext {
         DraftContext {
             draft_path: draft.to_path_buf(),
-            directory: PathBuf::from("/d"),
             instructions: instructions.into(),
             target: Box::new(|| Some("plain text".into())),
             summary: summary.map(str::to_owned),
@@ -1103,7 +1029,7 @@ Draft file: /d/draft.md
                 .to_owned(),
             json!({"draftmux": "draft"}),
         );
-        assert_eq!(messages(&context, &mut ledger), [long.clone()]);
+        assert_eq!(messages(&context, &mut ledger), std::slice::from_ref(&long));
         assert_eq!(messages(&context, &mut ledger), [long]);
     }
 
@@ -1114,7 +1040,6 @@ Draft file: /d/draft.md
         fs::write(&draft, "Hello").unwrap();
         let context = DraftContext {
             draft_path: draft.clone(),
-            directory: dir.path().to_path_buf(),
             instructions: "Be brief.".into(),
             target: Box::new(|| Some("plain text".into())),
             summary: Some("<summary>s</summary>".into()),

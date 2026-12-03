@@ -9,8 +9,9 @@
 //! host's own, and open.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use draftmux_agent::draft::DraftFile;
 use serde_json::Value;
 
 /// What a tool call may do.
@@ -27,12 +28,7 @@ pub(crate) enum Decision {
 /// The draft file of one agent, as located when the agent was made.
 #[derive(Debug)]
 pub(crate) struct DraftPolicy {
-    /// The path the draft is known by, for messages.
-    draft: PathBuf,
-    /// The draft's directory resolved, with the file name. Storage replaces
-    /// `draft.md` by renaming over it, so the draft is always the regular
-    /// file at this path; a symlink there isn't the draft.
-    pinned: PathBuf,
+    draft: DraftFile,
     /// The name prefixes of the SDK MCP servers' tools, `mcp__<server>__`.
     mcp_tools: Vec<String>,
 }
@@ -41,15 +37,8 @@ impl DraftPolicy {
     /// The policy of the draft at `draft`, whose agent serves the SDK MCP
     /// servers named `mcp_servers`.
     pub(crate) fn new(draft: &Path, mcp_servers: &[&str]) -> io::Result<Self> {
-        let (Some(dir), Some(name)) = (draft.parent(), draft.file_name()) else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{} isn't a file path", draft.display()),
-            ));
-        };
         Ok(Self {
-            draft: draft.to_path_buf(),
-            pinned: dir.canonicalize()?.join(name),
+            draft: DraftFile::new(draft)?,
             mcp_tools: mcp_servers
                 .iter()
                 .map(|server| crate::mcp::tool_prefix(server))
@@ -58,7 +47,7 @@ impl DraftPolicy {
     }
 
     pub(crate) fn draft(&self) -> &Path {
-        &self.draft
+        self.draft.path()
     }
 
     /// Decides a call of `tool` with `input` (its `tool_input`).
@@ -77,11 +66,11 @@ impl DraftPolicy {
                     "Draftmux: {tool} is limited to the draft file {}; \"{path}\" is outside it. \
                      Give the draft's absolute path, and use Read, Glob, Grep or Bash to \
                      inspect other files.",
-                    self.draft.display()
+                    self.draft().display()
                 )),
                 None => Decision::Deny(format!(
                     "Draftmux: {tool} needs the absolute path of the draft file {}.",
-                    self.draft.display()
+                    self.draft().display()
                 )),
             },
             tool if self.mcp_tools.iter().any(|prefix| {
@@ -98,29 +87,10 @@ impl DraftPolicy {
         }
     }
 
-    /// Whether `path`, as a tool was given it, names the draft file: an
-    /// absolute path that resolves to it, through symlinked directories,
-    /// `..` or a different letter case where the file system ignores case.
+    /// Whether `path`, as a tool was given it, names the draft file
+    /// ([`DraftFile::is_draft`]).
     pub(crate) fn is_draft(&self, path: &str) -> bool {
-        let path = Path::new(path);
-        if !path.is_absolute() {
-            return false;
-        }
-        let resolved = match path.canonicalize() {
-            Ok(resolved) => resolved,
-            // Something is there that doesn't resolve, such as a dangling
-            // symlink.
-            Err(_) if path.symlink_metadata().is_ok() => return false,
-            // A draft that doesn't exist yet: its directory must.
-            Err(_) => match (path.parent(), path.file_name()) {
-                (Some(dir), Some(name)) => match dir.canonicalize() {
-                    Ok(dir) => dir.join(name),
-                    Err(_) => return false,
-                },
-                _ => return false,
-            },
-        };
-        resolved == self.pinned
+        self.draft.is_draft(path)
     }
 }
 
@@ -160,6 +130,7 @@ mod tests {
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
 
     struct Fixture {
         _tmp: tempfile::TempDir,
@@ -275,30 +246,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_symlink_at_the_draft_path_is_not_the_draft() {
-        let f = fixture();
-        let dir = f.root.join("drafts/one");
-        let elsewhere = f.root.join("elsewhere.md");
-        fs::write(&elsewhere, "other\n").unwrap();
-        fs::remove_file(dir.join("draft.md")).unwrap();
-        symlink(&elsewhere, dir.join("draft.md")).unwrap();
-        for path in [dir.join("draft.md"), elsewhere] {
-            assert!(matches!(
-                f.policy.decide("Write", &write(&path)),
-                Decision::Deny(_)
-            ));
-        }
-        // Nor is one whose target is gone, which a write would create.
-        fs::remove_file(dir.join("draft.md")).unwrap();
-        symlink(f.root.join("gone.md"), dir.join("draft.md")).unwrap();
-        assert!(matches!(
-            f.policy.decide("Write", &write(&dir.join("draft.md"))),
-            Decision::Deny(_)
-        ));
-    }
-
     #[test]
     fn the_tools_of_its_own_mcp_servers_are_open() {
         let f = fixture();
@@ -323,12 +270,6 @@ mod tests {
             f.policy.decide("mcp__scenecast__frame", &json!({})),
             Decision::Deny(_)
         ));
-    }
-
-    #[test]
-    fn a_draft_whose_directory_is_gone_is_an_error() {
-        assert!(DraftPolicy::new(Path::new("/nonexistent/one/draft.md"), &[]).is_err());
-        assert!(DraftPolicy::new(Path::new("/"), &[]).is_err());
     }
 
     #[test]

@@ -94,7 +94,6 @@ impl Env {
         };
         let context = DraftContext {
             draft_path: draft.to_path_buf(),
-            directory: self.repo(),
             instructions: String::new(),
             target: Box::new(|| Some("plain text".into())),
             summary: None,
@@ -103,7 +102,7 @@ impl Env {
             request_timeout: REQUEST_TIMEOUT,
             ..Config::default()
         };
-        OpencodeAgent::new(spec, config, context).unwrap()
+        OpencodeAgent::new(spec, config, context, &self.repo()).unwrap()
     }
 }
 

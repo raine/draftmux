@@ -7,8 +7,8 @@ use draftmux_agent::{Content, History, Image, Message, Stop, ToolCall, ToolKind,
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::contract::is_context_block;
 use crate::transcript::{self, Line, ToolUseResult};
+use draftmux_agent::draft::is_context_block;
 
 /// What Claude Code writes as a user message when a run is interrupted,
 /// with " for tool use]" or "]" after it.
