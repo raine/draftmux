@@ -6,12 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use draftmux_pi_rpc::ModelOverride;
-use draftmux_storage::{DraftSettings, ModelChoice, Target};
+use draftmux_storage::{DraftSettings, ModelChoice, OpencodeModel, Target};
 
-use crate::{
-    ClaudeDraftingModel, ClaudeSelectionModel, DraftBackend, DraftingModel, Handoff,
-    OpencodeDraftingModel, OpencodeSelectionModel, Scope, SelectionModel, Settings, expand_home,
-};
+use crate::{DraftBackend, DraftingModel, Handoff, Scope, SelectionModel, Settings, expand_home};
 
 /// Where a resolved value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,12 +31,12 @@ pub struct Resolved {
     /// `None` leaves the profile to `draftmux open`'s fallback,
     /// `~/.pi/agent`. Expanded.
     pub profile: Sourced<Option<PathBuf>>,
-    pub drafting_model: Sourced<DraftingModel>,
-    pub selection_model: Sourced<SelectionModel>,
-    pub claude_drafting_model: Sourced<ClaudeDraftingModel>,
-    pub claude_selection_model: Sourced<ClaudeSelectionModel>,
-    pub opencode_drafting_model: Sourced<OpencodeDraftingModel>,
-    pub opencode_selection_model: Sourced<OpencodeSelectionModel>,
+    pub drafting_model: Sourced<DraftingModel<ModelOverride>>,
+    pub selection_model: Sourced<SelectionModel<ModelOverride>>,
+    pub claude_drafting_model: Sourced<DraftingModel<String>>,
+    pub claude_selection_model: Sourced<SelectionModel<String>>,
+    pub opencode_drafting_model: Sourced<DraftingModel<OpencodeModel>>,
+    pub opencode_selection_model: Sourced<SelectionModel<OpencodeModel>>,
     pub backend: Sourced<DraftBackend>,
     pub handoff: Sourced<Handoff>,
     pub target: Sourced<Target>,
@@ -112,22 +109,22 @@ impl Settings {
             claude_drafting_model: pick(
                 &scopes,
                 |s| s.claude_drafting_model.as_ref(),
-                ClaudeDraftingModel::Session,
+                DraftingModel::Session,
             ),
             claude_selection_model: pick(
                 &scopes,
                 |s| s.claude_selection_model.as_ref(),
-                ClaudeSelectionModel::Drafting,
+                SelectionModel::Drafting,
             ),
             opencode_drafting_model: pick(
                 &scopes,
                 |s| s.opencode_drafting_model.as_ref(),
-                OpencodeDraftingModel::Session,
+                DraftingModel::Session,
             ),
             opencode_selection_model: pick(
                 &scopes,
                 |s| s.opencode_selection_model.as_ref(),
-                OpencodeSelectionModel::Drafting,
+                SelectionModel::Drafting,
             ),
             backend: pick(&scopes, |s| s.backend.as_ref(), DraftBackend::SameAsSource),
             handoff: pick(&scopes, |s| s.handoff.as_ref(), Handoff::FullHistory),
@@ -222,10 +219,7 @@ mod tests {
         assert!(resolved.context_files.value);
         assert_eq!(resolved.target.source, Source::Builtin);
         assert_eq!(resolved.backend.value, DraftBackend::SameAsSource);
-        assert_eq!(
-            resolved.claude_drafting_model.value,
-            ClaudeDraftingModel::Session
-        );
+        assert_eq!(resolved.claude_drafting_model.value, DraftingModel::Session);
         assert_eq!(resolved.model_override(), None);
         assert_eq!(resolved.draft_settings(), DraftSettings::default());
     }
@@ -366,12 +360,18 @@ mod tests {
         let resolved = settings.resolve(&home, &home);
         assert_eq!(
             resolved.claude_selection_model.value,
-            ClaudeSelectionModel::Drafting
+            SelectionModel::Drafting
         );
-        settings.defaults.claude_selection_model =
-            Some(ClaudeSelectionModel::Model("haiku".into()));
+        settings.defaults.claude_selection_model = Some(SelectionModel::Model("haiku".into()));
         let resolved = settings.resolve(&home, &home);
-        assert_eq!(resolved.claude_selection_model.value.model(), Some("haiku"));
+        assert_eq!(
+            resolved
+                .claude_selection_model
+                .value
+                .model()
+                .map(String::as_str),
+            Some("haiku")
+        );
         assert_eq!(
             resolved.claude_selection_model.source,
             Source::AllDirectories
@@ -380,7 +380,7 @@ mod tests {
 
         // A rule's "same as drafting" overrides an inherited model.
         let mut rule = Rule::new(home.clone());
-        rule.scope.claude_selection_model = Some(ClaudeSelectionModel::Drafting);
+        rule.scope.claude_selection_model = Some(SelectionModel::Drafting);
         settings.directories.push(rule);
         let resolved = settings.resolve(&home, &home);
         assert_eq!(resolved.claude_selection_model.value.model(), None);
@@ -401,11 +401,11 @@ mod tests {
         let resolved = settings.resolve(&home, &home);
         assert_eq!(
             resolved.opencode_drafting_model.value,
-            OpencodeDraftingModel::Session
+            DraftingModel::Session
         );
         assert_eq!(
             resolved.opencode_selection_model.value,
-            OpencodeSelectionModel::Drafting
+            SelectionModel::Drafting
         );
         let model = |id: &str, variant: Option<&str>| draftmux_storage::OpencodeModel {
             provider: "opencode".into(),
@@ -413,13 +413,13 @@ mod tests {
             variant: variant.map(str::to_owned),
         };
         settings.defaults.opencode_drafting_model =
-            Some(OpencodeDraftingModel::Model(model("big", Some("high"))));
+            Some(DraftingModel::Model(model("big", Some("high"))));
         settings.defaults.opencode_selection_model =
-            Some(OpencodeSelectionModel::Model(model("small", None)));
+            Some(SelectionModel::Model(model("small", None)));
 
         // A rule's "same as session" overrides an inherited model.
         let mut rule = Rule::new(home.clone());
-        rule.scope.opencode_drafting_model = Some(OpencodeDraftingModel::Session);
+        rule.scope.opencode_drafting_model = Some(DraftingModel::Session);
         settings.directories.push(rule);
         let resolved = settings.resolve(&home, &home);
         assert_eq!(resolved.opencode_drafting_model.value.model(), None);
@@ -484,18 +484,21 @@ mod tests {
         let (_t, home) = home();
         let mut settings = Settings::default();
         settings.defaults.backend = Some(DraftBackend::SameAsSource);
-        settings.defaults.claude_drafting_model = Some(ClaudeDraftingModel::Model("sonnet".into()));
+        settings.defaults.claude_drafting_model = Some(DraftingModel::Model("sonnet".into()));
         let mut work = Rule::new("~/work".into());
         work.scope.backend = Some(DraftBackend::Pi);
         let mut app = Rule::new("~/work/app".into());
         // An explicit "Session's model" overrides the inherited model.
-        app.scope.claude_drafting_model = Some(ClaudeDraftingModel::Session);
+        app.scope.claude_drafting_model = Some(DraftingModel::Session);
         settings.directories = vec![work, app];
 
         let r = settings.resolve(&home, &home);
         assert_eq!(r.backend.value, DraftBackend::SameAsSource);
         assert_eq!(r.backend.source, Source::AllDirectories);
-        assert_eq!(r.claude_drafting_model.value.model(), Some("sonnet"));
+        assert_eq!(
+            r.claude_drafting_model.value.model().map(String::as_str),
+            Some("sonnet")
+        );
 
         let r = settings.resolve(&home.join("work/app/src"), &home);
         assert_eq!(

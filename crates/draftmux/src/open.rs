@@ -463,17 +463,9 @@ fn create(args: &Args, store: &Store, agents: &Agents, settings: &Settings) -> R
                 std::env::var_os("CLAUDE_CONFIG_DIR"),
             ),
             fork: None,
-            model: resolved
-                .claude_drafting_model
-                .value
-                .model()
-                .map(str::to_owned),
+            model: resolved.claude_drafting_model.value.model().cloned(),
             effort: None,
-            selection_model: resolved
-                .claude_selection_model
-                .value
-                .model()
-                .map(str::to_owned),
+            selection_model: resolved.claude_selection_model.value.model().cloned(),
         };
         let new = NewDraft {
             target,
@@ -619,17 +611,9 @@ fn create_from_agy(
                 transcript: None,
                 config_dir: claude_config_dir(None, home, std::env::var_os("CLAUDE_CONFIG_DIR")),
                 fork: None,
-                model: resolved
-                    .claude_drafting_model
-                    .value
-                    .model()
-                    .map(str::to_owned),
+                model: resolved.claude_drafting_model.value.model().cloned(),
                 effort: None,
-                selection_model: resolved
-                    .claude_selection_model
-                    .value
-                    .model()
-                    .map(str::to_owned),
+                selection_model: resolved.claude_selection_model.value.model().cloned(),
             };
             create_fresh(
                 store,
@@ -938,10 +922,7 @@ mod tests {
     use std::time::Instant;
 
     use draftmux_pi_rpc::{Agent, LaunchSpec, State, ThinkingLevel};
-    use draftmux_settings::{
-        ClaudeDraftingModel, DraftingModel, OpencodeDraftingModel, OpencodeSelectionModel, Rule,
-        SelectionModel,
-    };
+    use draftmux_settings::{DraftingModel, Rule, SelectionModel};
     use draftmux_storage::{DraftSettings, ModelChoice, OpencodeModel};
     use futures::executor::block_on;
 
@@ -1040,9 +1021,9 @@ cat > /dev/null
         };
         let mut settings = Settings::default();
         settings.defaults.opencode_drafting_model =
-            Some(OpencodeDraftingModel::Model(model("big", Some("low"))));
+            Some(DraftingModel::Model(model("big", Some("low"))));
         settings.defaults.opencode_selection_model =
-            Some(OpencodeSelectionModel::Model(model("small", None)));
+            Some(SelectionModel::Model(model("small", None)));
         settings
     }
 
@@ -1576,9 +1557,7 @@ cat > /dev/null
             model_id: "claude-haiku-5-5".into(),
             thinking: ThinkingLevel::Low,
         }));
-        settings.defaults.claude_selection_model = Some(
-            draftmux_settings::ClaudeSelectionModel::Model("haiku".into()),
-        );
+        settings.defaults.claude_selection_model = Some(SelectionModel::Model("haiku".into()));
 
         let args = parse(&[transcript.to_str().unwrap(), "--backend", "claude"]);
         let draft = create(&args, &store, &no_pi, &claude_ok, &no_agy, &settings).unwrap();
@@ -1677,7 +1656,7 @@ cat > /dev/null
         });
         let mut rule = Rule::new(dir.to_owned());
         rule.scope.backend = Some(DraftBackend::SameAsSource);
-        rule.scope.claude_drafting_model = Some(ClaudeDraftingModel::Model("sonnet".into()));
+        rule.scope.claude_drafting_model = Some(DraftingModel::Model("sonnet".into()));
         settings.directories.push(rule);
         settings
     }

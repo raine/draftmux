@@ -171,17 +171,9 @@ pub fn empty_session(
                 .filter(|dir| dir.is_absolute() && *dir != home.join(".claude"))
                 .map(Path::to_path_buf),
             fork: None,
-            model: resolved
-                .claude_drafting_model
-                .value
-                .model()
-                .map(str::to_owned),
+            model: resolved.claude_drafting_model.value.model().cloned(),
             effort: None,
-            selection_model: resolved
-                .claude_selection_model
-                .value
-                .model()
-                .map(str::to_owned),
+            selection_model: resolved.claude_selection_model.value.model().cloned(),
         })),
         AgentKind::Pi => {
             let agent_dir = source::settings_profile(resolved.profile.value.as_deref(), home);
