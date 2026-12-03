@@ -1,66 +1,37 @@
 //! Selection actions as one-off agent calls that leave the draft's own
-//! conversation alone, on the agent the draft runs on.
+//! conversation alone, on the agent the draft runs on ([`launch`] says how
+//! each backend's call runs).
 //!
-//! pi: each call continues a copy of the draft's session in a temporary
-//! directory: `pi --mode json -p --session <temp>/<copy> -e <ext>`. The copy
-//! keeps the session ID, which OpenAI providers key their prompt cache on.
-//! It runs with the draft's profile and cwd, the prompt on stdin and
-//! `DRAFTMUX_MODE=selection`, so the extension blocks every tool call and
-//! caches the conversation for the next call, and `PI_CACHE_RETENTION=long`
-//! as for the draft's chat, so that cache lasts an hour and each reads what
-//! the other cached.
+//! The prompt carries the editor text and the selection, and the agent
+//! answers with replacement options as JSON. Continuing the sentence at the
+//! cursor is the same call about an empty selection, answered with options
+//! or with plain text. The agent reports its reply as
+//! [`draftmux_agent::generation`] events, which stream complete options, or
+//! the continuation so far, as previews.
 //!
-//! Claude Code: each call continues a copy of the draft's conversation in the
-//! temporary directory as a new session that isn't saved, with no tools
-//! ([`draftmux_claude_rpc::Oneshot`]), and gets the prompt on stdin.
-//!
-//! Antigravity: each call runs in a new agy session of its own through ACP
-//! ([`draftmux_acp_rpc::Oneshot`]), on agy's own setup with the draft's
-//! model and thinking level and every tool call rejected. It knows the
-//! conversation only from the draft's hand-off summary, which the prompt
-//! carries. The session is deleted with `agy conversations clean` after the
-//! call.
-//!
-//! opencode: each call asks the server to answer from the draft's session
-//! without adding to it, on the chat's server when the chat has the draft's
-//! agent, else on a server of its own ([`draftmux_opencode_rpc::generate`]).
-//! opencode applies no tools to the answer and sends it in one piece.
-//!
-//! pi, Claude Code and Antigravity load their session before they take the
-//! prompt, so the agent can start ahead of the call ([`Warm`]) and wait for
-//! its prompt. A call takes it only
+//! An agent that loads its session before it takes the prompt can start
+//! ahead of the call ([`Warm`]) and wait for its prompt. A call takes it only
 //! if it would start the same way, from an unchanged conversation file.
-//!
-//! The temporary directory is deleted once the agent has exited, so nothing
-//! reaches the draft's own session or chat. The prompt carries the editor
-//! text and the selection, and the agent answers with replacement options as
-//! JSON. Continuing the sentence at the cursor is the same call about an
-//! empty selection, answered with options or with plain text. Each call logs
-//! the model and thinking it asked for, how long the agent took to start
-//! replying, to start its text and to finish, how many thinking blocks the
-//! reply had and the tokens it took.
+//! Each call logs the model and thinking it asked for, how long the agent
+//! took to start replying, to start its text and to finish, how many
+//! thinking blocks the reply had and the tokens it took.
 
-use std::ffi::OsString;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
-use draftmux_claude_rpc::{DraftSession, Oneshot};
-use draftmux_opencode_rpc::{CommandFactory, ModelRef, OpencodeAgent};
-use draftmux_pi_rpc::ThinkingLevel;
-use draftmux_storage::{Backend as DraftBackend, Meta, Target};
+use draftmux_agent::generation::{Cancelled, Failure, Oneshot, Started, Usage};
+use draftmux_storage::{Meta, Target};
 use serde::Deserialize;
-
-use crate::process;
 
 #[cfg(test)]
 mod cache_tests;
+pub(crate) mod launch;
 mod stream;
 
-pub(crate) use stream::Agent;
+pub(crate) use launch::{Agent, SelectionConfig};
 use stream::{Format, Stream};
 
 /// A selection call waits for a full model turn over the whole session.
@@ -69,77 +40,6 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 /// pi gets the prompt on the command line, and macOS limits arguments plus
 /// environment to 1 MiB.
 const MAX_PROMPT_BYTES: usize = 256 * 1024;
-
-/// Selection-call settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelectionConfig {
-    /// `None` keeps the model the agent restores from the forked session,
-    /// which reuses the session's prompt cache. pi takes `provider/model`,
-    /// Claude Code a model such as `haiku`.
-    pub model: Option<String>,
-    /// pi's, sent with `model` only; pi restores the session's otherwise.
-    pub thinking: Option<ThinkingLevel>,
-    /// Claude Code's `--effort`, or agy's thought level. Neither restores
-    /// the session's, so a call on the draft's model passes the draft's.
-    pub effort: Option<String>,
-    /// How many options each action asks for.
-    pub alternatives: usize,
-    /// Off runs pi with `--no-context-files`, as the draft's own pi.
-    pub context_files: bool,
-}
-
-impl Default for SelectionConfig {
-    fn default() -> Self {
-        Self {
-            model: None,
-            thinking: None,
-            effort: None,
-            alternatives: draftmux_settings::DEFAULT_ALTERNATIVES,
-            context_files: true,
-        }
-    }
-}
-
-impl SelectionConfig {
-    /// For a draft, from the settings it kept at creation, asking for
-    /// `alternatives` options. A Claude draft without a selection model of
-    /// its own uses the model and effort chosen for the draft; a selection
-    /// model runs at its default effort, which the draft's may not fit.
-    pub fn for_draft(meta: &Meta, alternatives: usize) -> Self {
-        let settings = &meta.settings;
-        if let DraftBackend::Agy(agy) = &meta.backend {
-            return Self {
-                model: agy.model.clone(),
-                effort: agy.thought_level.clone(),
-                alternatives,
-                ..Self::default()
-            };
-        }
-        if let DraftBackend::Claude(claude) = &meta.backend {
-            return match &claude.selection_model {
-                Some(model) => Self {
-                    model: Some(model.clone()),
-                    alternatives,
-                    ..Self::default()
-                },
-                None => Self {
-                    model: claude.model.clone(),
-                    effort: claude.effort.clone(),
-                    alternatives,
-                    ..Self::default()
-                },
-            };
-        }
-        let model = settings.selection_model.as_ref();
-        Self {
-            model: model.map(|m| format!("{}/{}", m.provider, m.model_id)),
-            thinking: model.and_then(|m| ThinkingLevel::parse(&m.thinking)),
-            effort: None,
-            alternatives,
-            context_files: settings.context_files,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -170,62 +70,88 @@ impl Action {
     }
 }
 
-/// The agent a call runs on: the draft's, with what starting it takes.
-pub enum Backend {
-    Pi {
-        /// A command for the pi executable.
-        pi: Command,
-        extension: PathBuf,
-        /// The draft's pi session file (`PiSession::session_file`).
-        session_file: PathBuf,
-        agent_dir: PathBuf,
-    },
-    Claude {
-        /// The `claude` executable; its version is checked before the call.
-        program: PathBuf,
-        /// The login shell's environment, which the call's is taken from.
-        env: Vec<(OsString, OsString)>,
-        session: DraftSession,
-    },
-    Agy {
-        /// The `agy` executable; its version is checked before the call.
-        program: PathBuf,
-        /// The login shell's environment.
-        env: Vec<(OsString, OsString)>,
-        /// The draft's hand-off summary, which the prompt carries.
-        summary: Option<String>,
-    },
-    Opencode {
-        /// The login shell's environment, to find opencode 2 and run it
-        /// with in the draft's directory.
-        env: Vec<(OsString, OsString)>,
-        /// The draft's session ID.
-        session: String,
-        /// The draft's selection model; none answers on the session's own.
-        model: Option<ModelRef>,
-        /// The chat's agent for the draft, whose server takes the call.
-        live: Option<Arc<OpencodeAgent>>,
-    },
+/// The agent a call runs on: the draft's, as [`launch::launch`] makes it.
+pub struct Launch {
+    /// How the agent starts, besides its conversation.
+    pub start: Start,
+    pub oneshot: Box<dyn Oneshot>,
+    /// The model and thinking the call asks for, for the log.
+    pub described: String,
+    /// The draft's hand-off summary, which the prompt carries to an agent
+    /// that knows the conversation from it only.
+    pub summary: Option<String>,
+    /// The agent streams its reply and loads its session before it takes
+    /// the prompt; one that doesn't answers in one piece, with no previews.
+    pub streams: bool,
+}
+
+/// How a call's agent starts, besides the conversation it continues: two
+/// calls with the same start the same way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Start {
+    pub agent: Agent,
+    pub cwd: PathBuf,
+    pub config: SelectionConfig,
+}
+
+/// Which calls an agent started ahead fits: those that start the same way,
+/// from the same conversation file, of the same size and modification
+/// time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WarmKey {
+    start: Start,
+    conversation: Option<Conversation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Conversation {
+    path: PathBuf,
+    len: Option<u64>,
+    modified: Option<SystemTime>,
+}
+
+impl WarmKey {
+    fn of(launch: &Launch) -> Result<Self, String> {
+        let conversation = launch.oneshot.conversation()?.map(|path| {
+            let meta = std::fs::metadata(&path).ok();
+            Conversation {
+                len: meta.as_ref().map(|meta| meta.len()),
+                modified: meta.and_then(|meta| meta.modified().ok()),
+                path,
+            }
+        });
+        Ok(Self {
+            start: launch.start.clone(),
+            conversation,
+        })
+    }
 }
 
 /// What a call is about: the selection in the editor's current text.
 #[derive(Debug, Clone)]
 pub struct Request {
-    pub cwd: PathBuf,
     pub target: Target,
     pub text: String,
     pub range: Range<usize>,
     pub action: Action,
+    /// How many options to ask for.
+    pub alternatives: usize,
 }
 
 impl Request {
-    pub fn new(meta: &Meta, text: String, range: Range<usize>, action: Action) -> Self {
+    pub fn new(
+        meta: &Meta,
+        text: String,
+        range: Range<usize>,
+        action: Action,
+        alternatives: usize,
+    ) -> Self {
         Self {
-            cwd: meta.cwd.clone(),
             target: meta.target,
             text,
             range,
             action,
+            alternatives,
         }
     }
 
@@ -233,10 +159,10 @@ impl Request {
         &self.text[self.range.clone()]
     }
 
-    fn format(&self, count: usize) -> Format {
+    fn format(&self) -> Format {
         match self.action {
             Action::Continue { text: true } => Format::Text,
-            _ => Format::Options(count),
+            _ => Format::Options(self.alternatives),
         }
     }
 
@@ -254,154 +180,21 @@ impl Request {
 }
 
 /// A call's agent started before its request: it loads the session while
-/// the user picks an action, then waits for the prompt on stdin. Dropping it
-/// kills the agent and removes its temporary directory.
+/// the user picks an action, then waits for the prompt. Dropping it stops
+/// the agent and removes its temporary files.
 pub struct Warm {
-    /// Which calls it fits: the agent, settings and conversation it started
-    /// with.
-    key: String,
-    agent: Agent,
-    // Dropped before `temp`, so the agent has exited when it goes.
-    runner: Runner,
-    temp: tempfile::TempDir,
-    started: Instant,
-}
-
-/// The process a call runs in.
-enum Runner {
-    /// pi or Claude Code, which take the prompt on stdin.
-    Process(process::Spawned),
-    /// An ACP agent's session.
-    Acp(draftmux_acp_rpc::Oneshot),
+    /// Which calls it fits.
+    key: WarmKey,
+    started: Box<dyn Started>,
+    at: Instant,
 }
 
 impl Warm {
-    /// Starts the agent for calls with `config` on `backend` in `cwd`.
-    pub fn start(
-        backend: Backend,
-        cwd: &Path,
-        config: &SelectionConfig,
-        temp_parent: &Path,
-    ) -> Result<Self, String> {
-        let key = key(&backend, cwd, config)?;
-        let temp = tempfile::Builder::new()
-            .prefix("draftmux-selection-")
-            .tempdir_in(temp_parent)
-            .map_err(|err| format!("Couldn't create a temporary session directory: {err}"))?;
-        let (agent, command) = match backend {
-            Backend::Agy { program, env, .. } => {
-                crate::chat::check_agy(&program, &env)?;
-                let oneshot = agy_oneshot(program, env, cwd, config)?;
-                return Ok(Self {
-                    key,
-                    agent: Agent::Agy,
-                    runner: Runner::Acp(oneshot),
-                    temp,
-                    started: Instant::now(),
-                });
-            }
-            Backend::Pi {
-                pi,
-                extension,
-                session_file,
-                agent_dir,
-            } => {
-                let copy = temp.path().join(
-                    session_file
-                        .file_name()
-                        .ok_or("The draft's session has no file name")?,
-                );
-                std::fs::copy(&session_file, &copy).map_err(|err| {
-                    format!(
-                        "Couldn't copy the draft's session {}: {err}",
-                        session_file.display()
-                    )
-                })?;
-                let command = command(pi, cwd, &copy, &agent_dir, &extension, config);
-                (Agent::Pi, command)
-            }
-            Backend::Claude {
-                program,
-                env,
-                session,
-            } => {
-                crate::chat::check_claude(&program, &env)?;
-                let command = oneshot(program, cwd, env, session, config).command(temp.path())?;
-                (Agent::Claude, command)
-            }
-            Backend::Opencode { .. } => return Err("opencode has no agent to start ahead".into()),
-        };
-        Ok(Self {
-            key,
-            agent,
-            runner: Runner::Process(process::Spawned::spawn(agent.name(), command, true)?),
-            temp,
-            started: Instant::now(),
-        })
-    }
-
     /// Whether it can take a call that would start with `key`: an agent
     /// that has exited, or that loaded an older conversation, can't.
-    fn fits(&mut self, key: &str) -> bool {
-        let exited = match &mut self.runner {
-            Runner::Process(process) => process.exited(),
-            Runner::Acp(oneshot) => oneshot.exited(),
-        };
-        self.key == key && !exited
+    fn fits(&mut self, key: &WarmKey) -> bool {
+        self.key == *key && !self.started.exited()
     }
-}
-
-/// A command for `program` with exactly `env`.
-fn env_command(program: &Path, env: &[(OsString, OsString)]) -> Command {
-    let mut command = Command::new(program);
-    command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
-    command
-}
-
-/// agy's ACP server started for one call in `cwd`, on the draft's model and
-/// thinking level, in the mode that asks before edits and commands. Its
-/// session is deleted afterwards.
-fn agy_oneshot(
-    program: PathBuf,
-    env: Vec<(OsString, OsString)>,
-    cwd: &Path,
-    config: &SelectionConfig,
-) -> Result<draftmux_acp_rpc::Oneshot, String> {
-    use draftmux_acp_rpc::{Setting, agy};
-    let mut command = env_command(&program, &env);
-    command.args(agy::acp_args());
-    let flavor = agy::FLAVOR;
-    let mut settings = Vec::new();
-    if let Some((id, value)) = flavor.ask_mode {
-        settings.push(Setting {
-            id: id.into(),
-            value: value.into(),
-            required: true,
-        });
-    }
-    for (id, value) in [
-        (flavor.model_option, &config.model),
-        (flavor.thinking_option, &config.effort),
-    ] {
-        if let Some(value) = value {
-            settings.push(Setting {
-                id: id.into(),
-                value: value.clone(),
-                required: false,
-            });
-        }
-    }
-    draftmux_acp_rpc::Oneshot::start(draftmux_acp_rpc::OneshotSpec {
-        product: agy::PRODUCT.into(),
-        command,
-        cwd: cwd.to_path_buf(),
-        settings,
-        cleanup: Some(Box::new(move |id| {
-            let mut command = env_command(&program, &env);
-            agy::clean_args(&mut command, id);
-            command
-        })),
-    })
 }
 
 /// `prompt` with the draft's hand-off summary, which is all an agent in a
@@ -416,19 +209,18 @@ fn with_summary(prompt: String, summary: Option<&str>) -> String {
     }
 }
 
-/// Leaves `slot` holding an agent started for calls with `config` on
-/// `backend` in `cwd`: the one it holds if that still fits, else a new one.
+/// Leaves `slot` holding an agent started for calls on `launch`, with its
+/// temporary files in `temp_parent`: the one it holds if that still fits,
+/// else a new one.
 pub fn prestart(
     slot: &Mutex<Option<Warm>>,
-    backend: Backend,
-    cwd: &Path,
-    config: &SelectionConfig,
+    launch: Launch,
     temp_parent: &Path,
 ) -> Result<(), String> {
-    if let Backend::Opencode { .. } = backend {
+    if !launch.streams {
         return Ok(());
     }
-    let key = key(&backend, cwd, config)?;
+    let key = WarmKey::of(&launch)?;
     let unfit = {
         let mut held = slot.lock().unwrap_or_else(PoisonError::into_inner);
         if held.as_mut().is_some_and(|warm| warm.fits(&key)) {
@@ -436,73 +228,28 @@ pub fn prestart(
         }
         held.take()
     };
-    // Killed outside the lock, which calls wait on.
+    // Stopped outside the lock, which stopping may wait on.
     drop(unfit);
-    let warm = Warm::start(backend, cwd, config, temp_parent)?;
+    let warm = Warm {
+        key,
+        started: launch.oneshot.start(temp_parent)?,
+        at: Instant::now(),
+    };
     *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(warm);
     Ok(())
 }
 
-fn oneshot(
-    program: PathBuf,
-    cwd: &Path,
-    env: Vec<(OsString, OsString)>,
-    session: DraftSession,
-    config: &SelectionConfig,
-) -> Oneshot {
-    Oneshot {
-        program,
-        cwd: cwd.to_path_buf(),
-        env,
-        session,
-        model: config.model.clone(),
-        effort: config.effort.clone(),
-    }
-}
-
-/// What a call on `backend` would start with, down to the conversation
-/// file's size and modification time.
-fn key(backend: &Backend, cwd: &Path, config: &SelectionConfig) -> Result<String, String> {
-    let (agent, conversation) = match backend {
-        Backend::Pi { session_file, .. } => (Agent::Pi, Some(session_file.clone())),
-        Backend::Claude {
-            program,
-            env,
-            session,
-        } => {
-            let oneshot = oneshot(program.clone(), cwd, env.clone(), session.clone(), config);
-            (Agent::Claude, oneshot.conversation()?)
-        }
-        Backend::Agy { .. } => (Agent::Agy, None),
-        Backend::Opencode { session, .. } => {
-            return Ok(format!("{:?} {session}", Agent::Opencode));
-        }
-    };
-    let state = conversation.as_ref().map(|path| {
-        let meta = std::fs::metadata(path).ok();
-        (
-            meta.as_ref().map(|meta| meta.len()),
-            meta.and_then(|meta| meta.modified().ok()),
-        )
-    });
-    Ok(format!(
-        "{agent:?} {cwd:?} {:?} {:?} {:?} {} {conversation:?} {state:?}",
-        config.model, config.thinking, config.effort, config.context_files
-    ))
-}
-
-/// Runs the call on `backend` and returns up to `config.alternatives`
+/// Runs the call on `launch` and returns up to `request.alternatives`
 /// replacements for the selection, with the selection's own leading and
 /// trailing whitespace kept; or, continuing as text, the one continuation,
 /// spaced to fit at the cursor. Runs on `warm` when it fits the call, else
-/// starts the agent, with its temporary directory in `temp_parent`; the
-/// directory is gone when this returns. `preview` receives provisional
-/// complete options (or an empty list to retract them); only the returned
-/// options may be applied to the editor. Logs how long each part took.
+/// starts the agent, with its temporary files in `temp_parent`; they are
+/// gone when this returns. `preview` receives provisional complete options
+/// (or an empty list to retract them); only the returned options may be
+/// applied to the editor. Logs how long each part took.
 pub fn run(
-    backend: Backend,
+    launch: Launch,
     request: &Request,
-    config: &SelectionConfig,
     temp_parent: &Path,
     warm: Option<Warm>,
     cancel: &AtomicBool,
@@ -510,9 +257,8 @@ pub fn run(
 ) -> Result<Vec<String>, String> {
     let mut usage = None;
     run_with_usage(
-        backend,
+        launch,
         request,
-        config,
         temp_parent,
         warm,
         cancel,
@@ -523,48 +269,25 @@ pub fn run(
 
 /// [`run`], also leaving the tokens the reply took, as the agent reported
 /// them, in `usage`.
-#[allow(clippy::too_many_arguments)]
 fn run_with_usage(
-    backend: Backend,
+    launch: Launch,
     request: &Request,
-    config: &SelectionConfig,
     temp_parent: &Path,
     warm: Option<Warm>,
     cancel: &AtomicBool,
-    usage: &mut Option<stream::Usage>,
+    usage: &mut Option<Usage>,
     mut preview: impl FnMut(Vec<String>),
 ) -> Result<Vec<String>, String> {
-    let prompt = prompt(request, config.alternatives)?;
-    if let Backend::Opencode {
-        env,
-        session,
-        model,
-        live,
-    } = backend
-    {
-        return run_opencode(env, session, model, live, prompt, request, config, cancel);
-    }
-    let key = key(&backend, &request.cwd, config)?;
-    let summary = match &backend {
-        Backend::Agy { summary, .. } => summary.clone(),
-        _ => None,
-    };
-    let warm = warm.and_then(|mut warm| warm.fits(&key).then_some(warm));
-    let reused = warm.as_ref().map(|warm| warm.started.elapsed());
-    let warm = match warm {
-        Some(warm) => warm,
-        None => Warm::start(backend, &request.cwd, config, temp_parent)?,
-    };
-    let Warm {
-        agent,
-        runner,
-        temp,
-        ..
-    } = warm;
-    let input = match agent {
-        Agent::Pi | Agent::Opencode => prompt,
-        Agent::Claude => Oneshot::input(&prompt),
-        Agent::Agy => with_summary(prompt, summary.as_deref()),
+    let prompt = with_summary(prompt(request)?, launch.summary.as_deref());
+    let name = launch.start.agent.name();
+    let (started, reused) = if launch.streams {
+        let key = WarmKey::of(&launch)?;
+        match warm.and_then(|mut warm| warm.fits(&key).then_some(warm)) {
+            Some(warm) => (warm.started, Some(warm.at.elapsed())),
+            None => (launch.oneshot.start(temp_parent)?, None),
+        }
+    } else {
+        (launch.oneshot.start(temp_parent)?, None)
     };
     let with_whitespace = |options: Vec<String>| {
         options
@@ -572,41 +295,18 @@ fn run_with_usage(
             .map(|option| request.fit(&option))
             .collect()
     };
-    let mut stream = Stream::new(agent, request.format(config.alternatives));
+    let mut stream = Stream::new(name, request.format(), launch.streams);
     let sent = Instant::now();
-    // The directory lives until the child has exited, including cancellation.
-    let output = match runner {
-        Runner::Process(process) => {
-            process.finish(Some(input.as_str()), TIMEOUT, Some(cancel), |chunk| {
-                stream.feed(chunk, &mut |options| preview(with_whitespace(options)))
-            })
-        }
-        Runner::Acp(oneshot) => {
-            let mut failed = None;
-            let reply = oneshot.run(&input, TIMEOUT, cancel, |update| {
-                if failed.is_none()
-                    && let Err(err) =
-                        stream.acp_update(update, &mut |options| preview(with_whitespace(options)))
-                {
-                    failed = Some(err);
-                }
-            });
-            match (reply, failed) {
-                (_, Some(err)) | (Err(err), None) => Err(err),
-                (Ok(reply), None) => {
-                    stream.acp_end(&reply, &mut |options| preview(with_whitespace(options)));
-                    Ok(())
-                }
-            }
-        }
-    };
-    drop(temp);
+    // The temporary files live until the agent has exited, including on
+    // cancellation.
+    let output = started.run(&prompt, TIMEOUT, cancel, &mut |event| {
+        stream.event(event, &mut |options| preview(with_whitespace(options)))
+    });
     eprintln!(
-        "{} draftmux: selection call on {} {} ({}); thinking blocks {}{}",
+        "{} draftmux: selection call on {name} {} ({}); thinking blocks {}{}",
         crate::diagnostics::timestamp(),
-        agent.name(),
         timings(sent, reused, stream.timings(), &output),
-        settings(agent, config),
+        launch.described,
         stream.thought(),
         stream
             .usage()
@@ -619,122 +319,23 @@ fn run_with_usage(
     *usage = stream.usage();
     let result = match output {
         Ok(()) => stream.finish(),
-        Err(err) if cancel.load(Ordering::Relaxed) => Err(err),
-        Err(err) => Err(stream.reported_error().unwrap_or(err)),
+        Err(Failure::Cancelled(_)) => Err(format!("{name} was cancelled")),
+        Err(Failure::Failed(err)) => Err(stream.reported_error().unwrap_or(err)),
     }
     .map(with_whitespace);
-    if result.is_err() {
+    if result.is_err() && launch.streams {
         preview(Vec::new());
     }
     result
 }
 
-/// [`run`] on opencode: `prompt` answered from `session` on `live`'s
-/// server, else on a server started for the call with `env`. With `model`,
-/// a temporary copy of the session switched to it answers and is deleted
-/// afterwards. Cancelling returns at once; the answer, when it comes, is
-/// dropped, and a server started for the call stops then.
-#[allow(clippy::too_many_arguments)]
-fn run_opencode(
-    env: Vec<(OsString, OsString)>,
-    session: String,
-    model: Option<ModelRef>,
-    live: Option<Arc<OpencodeAgent>>,
-    prompt: String,
-    request: &Request,
-    config: &SelectionConfig,
-    cancel: &AtomicBool,
-) -> Result<Vec<String>, String> {
-    let name = Agent::Opencode.name();
-    let on_live = live.is_some();
-    let on_model = model.as_ref().map_or_else(
-        || "the session's model".to_owned(),
-        |model| format!("{}/{}", model.provider, model.id),
-    );
-    let command: Option<CommandFactory> = match live {
-        Some(_) => None,
-        None => {
-            let program = crate::opencode::program(&env)?;
-            let cwd = request.cwd.clone();
-            Some(crate::opencode::command_factory(program, env, cwd))
-        }
-    };
-    let sent = Instant::now();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("opencode-selection".into())
-        .spawn(move || {
-            let answer = match (live, command) {
-                (Some(agent), _) => {
-                    futures::executor::block_on(agent.generate(model, prompt, TIMEOUT))
-                        .map_err(|err| err.to_string())
-                }
-                (None, Some(command)) => draftmux_opencode_rpc::generate(
-                    &command,
-                    &session,
-                    model.as_ref(),
-                    &prompt,
-                    TIMEOUT,
-                )
-                .map_err(|err| err.to_string()),
-                (None, None) => unreachable!(),
-            };
-            let _ = tx.send(answer);
-        })
-        .map_err(|err| format!("Couldn't start the {name} call: {err}"))?;
-    let answer = loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(format!("{name} was cancelled"));
-        }
-        match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(answer) => break answer,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                break Err(format!("{name}'s selection call stopped without an answer"));
-            }
-        }
-    };
-    eprintln!(
-        "{} draftmux: selection call on {name} {} with {on_model} in {:.1?}{}",
-        crate::diagnostics::timestamp(),
-        if on_live {
-            "on the chat's server"
-        } else {
-            "on a server of its own"
-        },
-        sent.elapsed(),
-        match &answer {
-            Ok(_) => String::new(),
-            Err(err) => format!(": {err}"),
-        },
-    );
-    let options =
-        Stream::new(Agent::Opencode, request.format(config.alternatives)).parse(&answer?)?;
-    Ok(options.iter().map(|option| request.fit(option)).collect())
-}
-
-/// The model and thinking a call on `agent` asked for. Without a model of
-/// its own a call continues on the session's; without a thinking level pi
-/// restores the session's and Claude Code uses the model's default.
-fn settings(agent: Agent, config: &SelectionConfig) -> String {
-    let model = config.model.as_deref().unwrap_or("of the session");
-    let thinking = match (&config.effort, config.thinking, agent) {
-        (Some(effort), _, _) => format!("effort {effort}"),
-        (None, Some(thinking), _) => format!("thinking {}", thinking.as_str()),
-        (None, None, Agent::Pi) => "thinking of the session".to_owned(),
-        (None, None, Agent::Claude | Agent::Opencode) => "default effort".to_owned(),
-        (None, None, Agent::Agy) => "default thinking".to_owned(),
-    };
-    format!("model {model}, {thinking}")
-}
-
 /// How a call went, from sending the prompt at `sent`: when the reply
-/// started, when its text started and when the agent exited.
+/// started, when its text started and when the agent finished.
 fn timings(
     sent: Instant,
     reused: Option<Duration>,
     (reply, text): (Option<Instant>, Option<Instant>),
-    output: &Result<(), String>,
+    output: &Result<(), Failure>,
 ) -> String {
     let since = |at: Option<Instant>| {
         at.map_or("-".to_owned(), |at| {
@@ -747,7 +348,10 @@ fn timings(
     };
     let outcome = match output {
         Ok(()) => "done",
-        Err(_) => "failed",
+        Err(Failure::Failed(_)) => "failed",
+        Err(Failure::Cancelled(Cancelled::Terminated)) => "cancelled, the agent stopped,",
+        Err(Failure::Cancelled(Cancelled::Stopping)) => "cancelled, the agent stopping,",
+        Err(Failure::Cancelled(Cancelled::Abandoned)) => "cancelled, the answer to be dropped,",
     };
     format!(
         "({started}): reply {}, text {}, {outcome} {}",
@@ -755,50 +359,6 @@ fn timings(
         since(text),
         since(Some(Instant::now())),
     )
-}
-
-/// pi continuing `session_copy`, a copy of the draft's session that keeps its
-/// session ID: OpenAI providers key their prompt cache on it, so the call
-/// reads the cache the draft's chat and earlier calls wrote, where a fork's
-/// new ID would miss it every time.
-fn command(
-    mut pi: Command,
-    cwd: &Path,
-    session_copy: &Path,
-    agent_dir: &Path,
-    extension: &Path,
-    config: &SelectionConfig,
-) -> Command {
-    // The prompt goes to stdin, which pi reads as the prompt: Windows
-    // limits a command line to 32K characters, and a `.cmd` shim's arguments
-    // can't span lines.
-    pi.args(["--mode", "json"])
-        .arg("-p")
-        .arg("--session")
-        .arg(session_copy)
-        .arg("-e")
-        .arg(extension);
-    if !config.context_files {
-        pi.arg("--no-context-files");
-    }
-    if let Some(model) = &config.model {
-        pi.arg("--model").arg(model);
-        if let Some(thinking) = config.thinking {
-            pi.arg("--thinking").arg(thinking.as_str());
-        }
-    }
-    pi.current_dir(cwd)
-        .env("PI_CODING_AGENT_DIR", agent_dir)
-        .env("DRAFTMUX_MODE", "selection")
-        // The captured environment can carry values from a pi session the
-        // app was launched from; selection mode reads none of them.
-        .env_remove("DRAFTMUX_DRAFT_PATH")
-        .env_remove("DRAFTMUX_INSTRUCTIONS")
-        .env_remove("DRAFTMUX_SUMMARY");
-    // The same retention as the draft's chat, so each reads what the other
-    // cached.
-    draftmux_pi_rpc::long_cache_retention(&mut pi);
-    pi
 }
 
 const START: &str = "<<<SELECTION>>>";
@@ -830,7 +390,8 @@ pub(crate) fn syntax(target: Target) -> &'static str {
 
 /// Starts with a fixed line, so pi never reads it as a flag (`-…`) or a
 /// file reference (`@…`), and Claude Code never as a slash command.
-fn prompt(request: &Request, count: usize) -> Result<String, String> {
+fn prompt(request: &Request) -> Result<String, String> {
+    let count = request.alternatives;
     if let Action::Continue { text } = request.action {
         return continue_prompt(request, text, count);
     }
@@ -1035,55 +596,97 @@ fn surrounding_whitespace(selected: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
     use std::fs;
+    use std::process::Command;
     use std::sync::atomic::AtomicBool;
 
-    use draftmux_storage::{ClaudeSession, DraftSettings};
+    use draftmux_claude_rpc::DraftSession;
+    use draftmux_opencode_rpc::ModelRef;
 
     use super::*;
 
     fn request(text: &str, selected: &str, action: Action) -> Request {
         let start = text.find(selected).unwrap();
         Request {
-            cwd: "/repo".into(),
             target: Target::Github,
             text: text.to_string(),
             range: start..start + selected.len(),
             action,
+            alternatives: draftmux_settings::DEFAULT_ALTERNATIVES,
         }
     }
 
-    fn meta(backend: DraftBackend) -> Meta {
-        Meta {
-            target: Target::Github,
-            syntax: None,
-            status: draftmux_storage::Status::Active,
-            title: String::new(),
-            source: None,
-            cwd: "/repo".into(),
-            backend,
-            note: None,
+    /// A call on `agent` in `cwd` with `oneshot`.
+    fn launch(agent: Agent, cwd: &Path, oneshot: Box<dyn Oneshot>) -> Launch {
+        Launch {
+            start: Start {
+                agent,
+                cwd: cwd.to_path_buf(),
+                config: SelectionConfig::default(),
+            },
+            oneshot,
+            described: String::new(),
             summary: None,
-            first_draft_pending: false,
-            settings: DraftSettings::default(),
-            file: None,
-            blank: false,
-            created_at: Default::default(),
-            updated_at: Default::default(),
+            streams: agent != Agent::Opencode,
         }
     }
 
+    /// `pi` on a draft session written to `drafts`, which a call copies,
+    /// running in `drafts`.
     #[cfg(unix)]
-    /// `pi` on a draft session written to `drafts`, which a call copies.
-    fn pi(pi: Command, drafts: &Path) -> Backend {
+    fn pi(pi: Command, drafts: &Path) -> Launch {
         let session_file = drafts.join("s.jsonl");
         fs::write(&session_file, "{}\n").unwrap();
-        Backend::Pi {
-            pi,
-            extension: "/ext".into(),
-            session_file,
-            agent_dir: "/profile".into(),
-        }
+        pi_on(pi, session_file, "/profile".into(), "/ext".into(), drafts)
+    }
+
+    fn pi_on(
+        pi: Command,
+        session_file: PathBuf,
+        agent_dir: PathBuf,
+        extension: PathBuf,
+        cwd: &Path,
+    ) -> Launch {
+        let config = SelectionConfig::default();
+        launch(
+            Agent::Pi,
+            cwd,
+            Box::new(draftmux_pi_rpc::oneshot::Oneshot {
+                pi,
+                cwd: cwd.to_path_buf(),
+                session_file,
+                agent_dir,
+                extension,
+                model: config.model,
+                thinking: config.thinking,
+                context_files: config.context_files,
+            }),
+        )
+    }
+
+    /// Claude Code as `program` on `session`, running in `cwd`.
+    fn claude(
+        program: PathBuf,
+        env: Vec<(OsString, OsString)>,
+        session: DraftSession,
+        model: Option<&str>,
+        cwd: &Path,
+    ) -> Launch {
+        let mut launch = launch(
+            Agent::Claude,
+            cwd,
+            launch::claude(
+                program,
+                env,
+                cwd.to_path_buf(),
+                session,
+                model.map(Into::into),
+                None,
+            ),
+        );
+        launch.start.config.model = model.map(Into::into);
+        launch
     }
 
     #[test]
@@ -1093,7 +696,7 @@ mod tests {
             "-- a dash line\n",
             Action::Instruction("make it formal".into()),
         );
-        let prompt = prompt(&request, 3).unwrap();
+        let prompt = prompt(&request).unwrap();
         assert!(prompt.starts_with("[Draftmux selection request]\n"));
         assert!(
             prompt.contains("Hello there.\n\n<<<SELECTION>>>-- a dash line\n<<<END SELECTION>>>\n")
@@ -1118,7 +721,7 @@ mod tests {
                 Action::Instruction(action.prompt.clone()),
             );
             assert_eq!(request.action.instruction(), action.prompt);
-            assert!(prompt(&request, 3).unwrap().contains(&format!(
+            assert!(prompt(&request).unwrap().contains(&format!(
                 "Task for the selected passage: {}\n\n",
                 action.prompt
             )));
@@ -1143,24 +746,24 @@ mod tests {
         );
         slack.target = Target::Slack;
         assert!(
-            prompt(&slack, 3)
+            prompt(&slack)
                 .unwrap()
                 .contains("Markdown for a Slack message")
         );
         slack.target = Target::Plain;
         assert!(
-            prompt(&slack, 3)
+            prompt(&slack)
                 .unwrap()
                 .contains("plain text, such as an email")
         );
 
         let blank = request("a \n b", " \n ", Action::Alternatives);
-        assert!(prompt(&blank, 3).is_err());
+        assert!(prompt(&blank).is_err());
 
         let long = "word ".repeat(60_000);
         let huge = request(&long, "word", Action::Alternatives);
         assert_eq!(
-            prompt(&huge, 3).unwrap_err(),
+            prompt(&huge).unwrap_err(),
             "The draft is too long for a selection action"
         );
     }
@@ -1197,146 +800,6 @@ mod tests {
         assert_eq!(surrounding_whitespace("   "), ("   ", ""));
     }
 
-    #[test]
-    fn command_continues_the_session_copy_with_selection_mode() {
-        let mut config = SelectionConfig::default();
-        let request = request("Hi there", "there", Action::Alternatives);
-        let build = |config: &SelectionConfig| {
-            let command = command(
-                Command::new("pi"),
-                &request.cwd,
-                Path::new("/tmp/s/s.jsonl"),
-                Path::new("/profile"),
-                Path::new("/ext/draftmux.ts"),
-                config,
-            );
-            let args: Vec<String> = command
-                .get_args()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect();
-            (command, args)
-        };
-
-        let (command, args) = build(&config);
-        assert_eq!(
-            args,
-            [
-                "--mode",
-                "json",
-                "-p",
-                "--session",
-                "/tmp/s/s.jsonl",
-                "-e",
-                "/ext/draftmux.ts"
-            ]
-        );
-        assert_eq!(command.get_current_dir(), Some(Path::new("/repo")));
-        let envs: Vec<_> = command.get_envs().collect();
-        assert!(envs.contains(&("PI_CODING_AGENT_DIR".as_ref(), Some("/profile".as_ref()))));
-        assert!(envs.contains(&("DRAFTMUX_MODE".as_ref(), Some("selection".as_ref()))));
-        assert!(envs.contains(&("DRAFTMUX_INSTRUCTIONS".as_ref(), None)));
-        assert!(envs.contains(&("DRAFTMUX_SUMMARY".as_ref(), None)));
-        assert!(envs.contains(&("PI_CACHE_RETENTION".as_ref(), Some("long".as_ref()))));
-        let mut chosen = Command::new("pi");
-        chosen.env("PI_CACHE_RETENTION", "none");
-        let chosen = super::command(
-            chosen,
-            &request.cwd,
-            Path::new("/s.jsonl"),
-            Path::new("/profile"),
-            Path::new("/ext.ts"),
-            &config,
-        );
-        assert!(
-            chosen
-                .get_envs()
-                .any(|env| env == ("PI_CACHE_RETENTION".as_ref(), Some("none".as_ref()))),
-            "the user's retention is kept"
-        );
-
-        config.thinking = Some(ThinkingLevel::High);
-        assert_eq!(build(&config).1.len(), 7, "thinking only with a model");
-        config.model = Some("anthropic/claude-haiku-5-5".into());
-        assert_eq!(
-            build(&config).1[7..],
-            [
-                "--model",
-                "anthropic/claude-haiku-5-5",
-                "--thinking",
-                "high"
-            ]
-        );
-
-        config.context_files = false;
-        assert_eq!(build(&config).1[7], "--no-context-files");
-    }
-
-    #[test]
-    fn config_for_a_draft_comes_from_its_settings() {
-        let mut meta = meta(DraftBackend::pi("/profile"));
-        assert_eq!(
-            SelectionConfig::for_draft(&meta, 4),
-            SelectionConfig {
-                alternatives: 4,
-                ..SelectionConfig::default()
-            }
-        );
-        meta.settings = DraftSettings {
-            instructions: None,
-            context_files: false,
-            selection_model: Some(draftmux_storage::ModelChoice {
-                provider: "anthropic".into(),
-                model_id: "claude-haiku-5-5".into(),
-                thinking: "xhigh".into(),
-            }),
-        };
-        assert_eq!(
-            SelectionConfig::for_draft(&meta, 2),
-            SelectionConfig {
-                model: Some("anthropic/claude-haiku-5-5".into()),
-                thinking: Some(ThinkingLevel::Xhigh),
-                effort: None,
-                alternatives: 2,
-                context_files: false,
-            }
-        );
-    }
-
-    #[test]
-    fn a_claude_draft_s_config_takes_its_own_models() {
-        let mut claude = ClaudeSession {
-            session_id: "0196f1d2-7c1e-7a40-9b8e-3d1c2b4a5f60".parse().unwrap(),
-            transcript: None,
-            config_dir: None,
-            fork: None,
-            model: None,
-            effort: None,
-            selection_model: None,
-        };
-        let config = |claude: &ClaudeSession| {
-            SelectionConfig::for_draft(&meta(DraftBackend::Claude(claude.clone())), 3)
-        };
-        assert_eq!(config(&claude), SelectionConfig::default());
-        claude.model = Some("opus".into());
-        claude.effort = Some("low".into());
-        assert_eq!(
-            config(&claude),
-            SelectionConfig {
-                model: Some("opus".into()),
-                effort: Some("low".into()),
-                ..SelectionConfig::default()
-            }
-        );
-        claude.selection_model = Some("haiku".into());
-        assert_eq!(
-            config(&claude),
-            SelectionConfig {
-                model: Some("haiku".into()),
-                ..SelectionConfig::default()
-            }
-        );
-    }
-
     /// A fake pi that records the session copy it continues, which is gone
     /// once the call returns.
     #[cfg(unix)]
@@ -1357,14 +820,12 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         pi.arg(&script);
         let drafts = tempfile::tempdir().unwrap();
         let parent = tempfile::tempdir().unwrap();
-        let mut request = request("Hi there\n", "there\n", Action::Alternatives);
-        request.cwd = parent.path().to_path_buf();
+        let request = request("Hi there\n", "there\n", Action::Alternatives);
 
         let mut previews = Vec::new();
         let options = run(
             self::pi(pi, drafts.path()),
             &request,
-            &SelectionConfig::default(),
             parent.path(),
             None,
             &AtomicBool::new(false),
@@ -1412,22 +873,20 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         let backend = || {
             let mut pi = Command::new("/bin/sh");
             pi.arg(&script);
-            Backend::Pi {
+            pi_on(
                 pi,
-                extension: "/ext".into(),
-                session_file: session_file.clone(),
-                agent_dir: "/profile".into(),
-            }
+                session_file.clone(),
+                "/profile".into(),
+                "/ext".into(),
+                bin.path(),
+            )
         };
         let parent = tempfile::tempdir().unwrap();
-        let mut request = request("Hi there", "there", Action::Alternatives);
-        request.cwd = parent.path().to_path_buf();
-        let config = SelectionConfig::default();
+        let request = request("Hi there", "there", Action::Alternatives);
         let call = |warm| {
             run(
                 backend(),
                 &request,
-                &config,
                 parent.path(),
                 warm,
                 &AtomicBool::new(false),
@@ -1436,19 +895,29 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         };
 
         let slot = Mutex::new(None);
-        prestart(&slot, backend(), &request.cwd, &config, parent.path()).unwrap();
+        prestart(&slot, backend(), parent.path()).unwrap();
         // Still fits: kept rather than started again.
-        prestart(&slot, backend(), &request.cwd, &config, parent.path()).unwrap();
+        prestart(&slot, backend(), parent.path()).unwrap();
         assert_eq!(call(slot.lock().unwrap().take()).unwrap(), ["here"]);
         assert_eq!(starts(), 1);
 
-        prestart(&slot, backend(), &request.cwd, &config, parent.path()).unwrap();
+        // One started on another model doesn't fit.
+        let mut other = backend();
+        other.start.config.model = Some("anthropic/claude-haiku-5-5".into());
+        prestart(&slot, other, parent.path()).unwrap();
         while starts() < 2 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(call(slot.lock().unwrap().take()).unwrap(), ["here"]);
+        assert_eq!(starts(), 3);
+
+        prestart(&slot, backend(), parent.path()).unwrap();
+        while starts() < 4 {
             std::thread::sleep(Duration::from_millis(10));
         }
         fs::write(&session_file, "{}\n{}\n").unwrap();
         assert_eq!(call(slot.lock().unwrap().take()).unwrap(), ["here"]);
-        assert_eq!(starts(), 3, "the stale agent was replaced");
+        assert_eq!(starts(), 5, "the stale agent was replaced");
         assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
     }
 
@@ -1459,14 +928,12 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         pi.args(["-c", r#"echo '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"{\"alternatives\":[\"preview\","}}'; exit 1"#]);
         let drafts = tempfile::tempdir().unwrap();
         let parent = tempfile::tempdir().unwrap();
-        let mut request = request("word", "word", Action::Alternatives);
-        request.cwd = parent.path().to_owned();
+        let request = request("word", "word", Action::Alternatives);
         let mut previews = Vec::new();
         assert!(
             run(
                 self::pi(pi, drafts.path()),
                 &request,
-                &SelectionConfig::default(),
                 parent.path(),
                 None,
                 &AtomicBool::new(false),
@@ -1485,16 +952,14 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         pi.args(["-c", "echo 'No API key found for anthropic' >&2; exit 1"]);
         let drafts = tempfile::tempdir().unwrap();
         let parent = tempfile::tempdir().unwrap();
-        let mut request = request(
+        let request = request(
             "Hi there",
             "there",
             Action::Instruction("Shorten it".into()),
         );
-        request.cwd = parent.path().to_path_buf();
         let err = run(
             self::pi(pi, drafts.path()),
             &request,
-            &SelectionConfig::default(),
             parent.path(),
             None,
             &AtomicBool::new(false),
@@ -1508,32 +973,36 @@ echo '{"type":"agent_settled","aborted":false}'"#,
     fn cursor(text: &str, at: &str, text_reply: bool) -> Request {
         let at = text.find(at).unwrap();
         Request {
-            cwd: "/repo".into(),
             target: Target::Github,
             text: text.to_string(),
             range: at..at,
             action: Action::Continue { text: text_reply },
+            alternatives: draftmux_settings::DEFAULT_ALTERNATIVES,
         }
     }
 
     #[test]
     fn continue_prompt_marks_the_cursor_and_asks_for_text_or_options() {
         let request = cursor("The fox jumps. It was", " jumps", true);
-        let text = prompt(&request, 3).unwrap();
+        let text = prompt(&request).unwrap();
         assert!(text.starts_with("[Draftmux continue request]\n"), "{text}");
         assert!(text.contains("The fox<<<CURSOR>>> jumps. It was\n"));
         assert!(text.contains("finishes the sentence the cursor is in"));
         assert!(text.contains("Reply with only the text to insert"));
         assert!(!text.contains("alternatives"));
 
-        let options = prompt(&cursor("Ship it", "", false), 4).unwrap();
+        let options = prompt(&Request {
+            alternatives: 4,
+            ..cursor("Ship it", "", false)
+        })
+        .unwrap();
         assert!(options.contains("<<<CURSOR>>>Ship it"));
         assert!(options.contains("{\"alternatives\": [\"...\"]}"));
         assert!(options.contains("Give 4 distinct options"));
 
         let long = "word ".repeat(60_000);
         assert_eq!(
-            prompt(&cursor(&long, "word", true), 3).unwrap_err(),
+            prompt(&cursor(&long, "word", true)).unwrap_err(),
             "The draft is too long to continue"
         );
     }
@@ -1637,13 +1106,11 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         let bin = tempfile::tempdir().unwrap();
         let drafts = tempfile::tempdir().unwrap();
         let parent = tempfile::tempdir().unwrap();
-        let mut request = cursor("The quick fox\n", "\n", true);
-        request.cwd = parent.path().to_path_buf();
+        let request = cursor("The quick fox\n", "\n", true);
         let mut previews = Vec::new();
         let result = run(
             self::pi(streaming_pi(bin.path(), "jumps over."), drafts.path()),
             &request,
-            &SelectionConfig::default(),
             parent.path(),
             None,
             &AtomicBool::new(false),
@@ -1670,12 +1137,10 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         let parent = tempfile::tempdir().unwrap();
         let mut request = cursor("Done.", "", false);
         request.range = 5..5;
-        request.cwd = parent.path().to_path_buf();
         let reply = r#"{"alternatives":["Next one.","Then this."]}"#;
         let options = run(
             self::pi(streaming_pi(bin.path(), reply), drafts.path()),
             &request,
-            &SelectionConfig::default(),
             parent.path(),
             None,
             &AtomicBool::new(false),
@@ -1699,16 +1164,16 @@ echo '{"type":"agent_settled","aborted":false}'"#,
 {"type":"result","subtype":"success","is_error":false,"result":"jumps over.","stop_reason":"end_turn","terminal_reason":"completed"}"#;
         let mut request = cursor("The fox", "", true);
         request.range = 7..7;
-        request.cwd = tmp.path().to_path_buf();
         let mut previews = Vec::new();
         let result = run(
-            Backend::Claude {
-                program: fake_claude(tmp.path(), frames, 0),
-                env: vec![("PATH".into(), "/usr/bin:/bin".into())],
-                session: session.clone(),
-            },
+            claude(
+                fake_claude(tmp.path(), frames, 0),
+                vec![("PATH".into(), "/usr/bin:/bin".into())],
+                session.clone(),
+                None,
+                tmp.path(),
+            ),
             &request,
-            &SelectionConfig::default(),
             &parent,
             None,
             &AtomicBool::new(false),
@@ -1732,16 +1197,16 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         let tmp = tempfile::tempdir().unwrap();
         let session = claude_session(&tmp.path().join("draft"));
         let frames = r#"{"type":"result","subtype":"success","is_error":false,"result":"```\n```","stop_reason":"end_turn","terminal_reason":"completed"}"#;
-        let mut request = cursor("The fox", "", true);
-        request.cwd = tmp.path().to_path_buf();
+        let request = cursor("The fox", "", true);
         let err = run(
-            Backend::Claude {
-                program: fake_claude(tmp.path(), frames, 0),
-                env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            claude(
+                fake_claude(tmp.path(), frames, 0),
+                vec![("PATH".into(), "/usr/bin:/bin".into())],
                 session,
-            },
+                None,
+                tmp.path(),
+            ),
             &request,
-            &SelectionConfig::default(),
             tmp.path(),
             None,
             &AtomicBool::new(false),
@@ -1781,7 +1246,6 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         let text = "Thanks for the detailed report! I'll take a look tomorrow.\n";
         let start = text.find("I'll").unwrap();
         let request = Request {
-            cwd: cwd.path().to_path_buf(),
             target: Target::Github,
             text: text.to_string(),
             range: start..text.len(),
@@ -1789,6 +1253,7 @@ echo '{"type":"agent_settled","aborted":false}'"#,
             action: Action::Instruction(
                 "First run `ls` with bash, then make it more casual.".into(),
             ),
+            alternatives: draftmux_settings::DEFAULT_ALTERNATIVES,
         };
         let parent = tempfile::tempdir().unwrap();
         let extension = Path::new(concat!(
@@ -1797,16 +1262,16 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         ));
         let started = std::time::Instant::now();
         let mut first_preview = None;
-        let backend = Backend::Pi {
-            pi: Command::new("pi"),
-            extension: extension.to_path_buf(),
-            session_file: session_file.clone(),
-            agent_dir: agent_dir.clone(),
-        };
+        let backend = pi_on(
+            Command::new("pi"),
+            session_file.clone(),
+            agent_dir.clone(),
+            extension.to_path_buf(),
+            cwd.path(),
+        );
         let options = run(
             backend,
             &request,
-            &SelectionConfig::default(),
             parent.path(),
             None,
             &AtomicBool::new(false),
@@ -1840,14 +1305,14 @@ echo '{"type":"agent_settled","aborted":false}'"#,
 
         // Continuing the sentence at the cursor streams one line of text.
         let continuation = run(
-            Backend::Pi {
-                pi: Command::new("pi"),
-                extension: extension.to_path_buf(),
-                session_file: session_file.clone(),
+            pi_on(
+                Command::new("pi"),
+                session_file.clone(),
                 agent_dir,
-            },
-            &continue_request(cwd.path()),
-            &SelectionConfig::default(),
+                extension.to_path_buf(),
+                cwd.path(),
+            ),
+            &continue_request(),
             parent.path(),
             None,
             &AtomicBool::new(false),
@@ -1860,15 +1325,15 @@ echo '{"type":"agent_settled","aborted":false}'"#,
     }
 
     /// A request to continue "I'll take a look" after its last word.
-    fn continue_request(cwd: &Path) -> Request {
+    fn continue_request() -> Request {
         let text = "Thanks for the detailed report! I'll take a look\n";
         let at = text.len() - 1;
         Request {
-            cwd: cwd.to_path_buf(),
             target: Target::Github,
             text: text.to_string(),
             range: at..at,
             action: Action::Continue { text: true },
+            alternatives: draftmux_settings::DEFAULT_ALTERNATIVES,
         }
     }
 
@@ -1955,22 +1420,18 @@ exit {status}
         let session = claude_session(&tmp.join("draft"));
         let parent = tmp.join("temp");
         fs::create_dir_all(&parent).unwrap();
-        let mut request = request("Hi there\n", "there\n", Action::Alternatives);
-        request.cwd = tmp.to_path_buf();
-        let config = SelectionConfig {
-            model: Some("haiku".into()),
-            ..SelectionConfig::default()
-        };
+        let request = request("Hi there\n", "there\n", Action::Alternatives);
         let before = fs::read(session.owned()).unwrap();
-        let backend = Backend::Claude {
-            program: fake_claude(tmp, frames, status),
-            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
-            session: session.clone(),
-        };
+        let backend = claude(
+            fake_claude(tmp, frames, status),
+            vec![("PATH".into(), "/usr/bin:/bin".into())],
+            session.clone(),
+            Some("haiku"),
+            tmp,
+        );
         let result = run(
             backend,
             &request,
-            &config,
             &parent,
             None,
             &AtomicBool::new(false),
@@ -2066,17 +1527,17 @@ exit {status}
         let mut session = claude_session(&tmp.path().join("draft"));
         fs::remove_file(session.owned()).unwrap();
         session.transcript = Some(session.owned());
-        let mut request = request("Hi there", "there", Action::Alternatives);
-        request.cwd = tmp.path().to_path_buf();
-        let backend = Backend::Claude {
-            program: fake_claude(tmp.path(), "", 0),
-            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+        let request = request("Hi there", "there", Action::Alternatives);
+        let backend = claude(
+            fake_claude(tmp.path(), "", 0),
+            vec![("PATH".into(), "/usr/bin:/bin".into())],
             session,
-        };
+            None,
+            tmp.path(),
+        );
         let err = run(
             backend,
             &request,
-            &SelectionConfig::default(),
             tmp.path(),
             None,
             &AtomicBool::new(false),
@@ -2109,27 +1570,19 @@ exit {status}
         let text = "Thanks for the detailed report! I'll take a look tomorrow.\n";
         let start = text.find("I'll").unwrap();
         let request = Request {
-            cwd: cwd.clone(),
             target: Target::Github,
             text: text.to_string(),
             range: start..text.len(),
             action: Action::Instruction("Make it more casual.".into()),
+            alternatives: draftmux_settings::DEFAULT_ALTERNATIVES,
         };
         let parent = tmp.path().join("temp");
         fs::create_dir(&parent).unwrap();
         let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
         let mut first_preview = false;
         let options = run(
-            Backend::Claude {
-                program: program.clone(),
-                env,
-                session: session.clone(),
-            },
+            claude(program.clone(), env, session.clone(), Some("haiku"), &cwd),
             &request,
-            &SelectionConfig {
-                model: Some("haiku".into()),
-                ..SelectionConfig::default()
-            },
             &parent,
             None,
             &AtomicBool::new(false),
@@ -2150,16 +1603,14 @@ exit {status}
 
         // Continuing the sentence at the cursor streams one line of text.
         let continuation = run(
-            Backend::Claude {
+            claude(
                 program,
-                env: std::env::vars_os().collect(),
-                session: session.clone(),
-            },
-            &continue_request(&cwd),
-            &SelectionConfig {
-                model: Some("haiku".into()),
-                ..SelectionConfig::default()
-            },
+                std::env::vars_os().collect(),
+                session.clone(),
+                Some("haiku"),
+                &cwd,
+            ),
+            &continue_request(),
             &parent,
             None,
             &AtomicBool::new(false),
@@ -2183,6 +1634,24 @@ exit {status}
             }
             fs::remove_dir(&project).unwrap();
         }
+    }
+
+    /// opencode on `session`, on a server of the call's own in `cwd`.
+    fn opencode(
+        env: Vec<(OsString, OsString)>,
+        session: &str,
+        model: Option<ModelRef>,
+        cwd: &Path,
+    ) -> Launch {
+        launch(
+            Agent::Opencode,
+            cwd,
+            Box::new(draftmux_opencode_rpc::oneshot::Oneshot {
+                server: launch::own_server(env, cwd.to_path_buf()),
+                session: session.into(),
+                model,
+            }),
+        )
     }
 
     fn walk(dir: &Path) -> Vec<PathBuf> {
@@ -2235,21 +1704,9 @@ exit {status}
                 record.clone().into_os_string(),
             ),
         ];
-        let backend = Backend::Opencode {
-            env,
-            session: "ses_d".into(),
-            model: None,
-            live: None,
-        };
-        let request = Request {
-            cwd: tmp.path().to_owned(),
-            ..request.clone()
-        };
-        let config = SelectionConfig::default();
         let result = run(
-            backend,
-            &request,
-            &config,
+            opencode(env, "ses_d", None, tmp.path()),
+            request,
             tmp.path(),
             None,
             &AtomicBool::new(false),
@@ -2326,24 +1783,15 @@ exit {status}
             Duration::from_secs(60),
         )
         .unwrap();
-        let request = Request {
-            cwd: repo.clone(),
-            ..request(
-                "The deploy failed because the cache was stale.",
-                "failed",
-                Action::Alternatives,
-            )
-        };
+        let request = request(
+            "The deploy failed because the cache was stale.",
+            "failed",
+            Action::Alternatives,
+        );
         let run_on = |model: Option<ModelRef>| {
             run(
-                Backend::Opencode {
-                    env: env.clone(),
-                    session: session.clone(),
-                    model,
-                    live: None,
-                },
+                opencode(env.clone(), &session, model, &repo),
                 &request,
-                &SelectionConfig::default(),
                 tmp.path(),
                 None,
                 &AtomicBool::new(false),

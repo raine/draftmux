@@ -56,6 +56,6 @@ pub use launch::{
     version_command,
 };
 pub use mcp::{McpCall, SdkMcpServer, ToolHost, ToolOutput, ToolSpec, tool_name};
-pub use oneshot::{Oneshot, Reply};
+pub use oneshot::Oneshot;
 pub use protocol::{Init, ModelInfo};
 pub use session::{DraftSession, Missing, Snapshot};

@@ -25,7 +25,9 @@ use draftmux_pi_rpc::{Agent as PiAgent, AgentEvent, Disposition, Event, LaunchSp
 use futures::executor::block_on;
 use serde_json::Value;
 
-use super::stream::Usage;
+use draftmux_agent::generation::Usage;
+use draftmux_claude_rpc::DraftSession;
+
 use super::*;
 
 /// The least share of a request's input that must come from the cache.
@@ -69,24 +71,38 @@ fn assert_cached(name: &str, usage: Option<Usage>) {
     );
 }
 
-fn alternatives(cwd: &Path, word: &str) -> Request {
+fn alternatives(word: &str) -> Request {
     let text = format!("Hello team, a {word} update on the release.\n");
     let start = text.find(word).unwrap();
     Request {
-        cwd: cwd.to_path_buf(),
         target: Target::Slack,
         text: text.clone(),
         range: start..start + word.len(),
         action: Action::Alternatives,
+        alternatives: draftmux_settings::DEFAULT_ALTERNATIVES,
     }
 }
 
-fn select(backend: Backend, request: &Request, temp: &Path) -> Option<Usage> {
+/// A call on `agent` in `cwd` with `oneshot`, on the session's model.
+fn launch(agent: Agent, cwd: &Path, oneshot: Box<dyn Oneshot>) -> Launch {
+    Launch {
+        start: Start {
+            agent,
+            cwd: cwd.to_path_buf(),
+            config: SelectionConfig::default(),
+        },
+        oneshot,
+        described: "model of the session".into(),
+        summary: None,
+        streams: true,
+    }
+}
+
+fn select(launch: Launch, request: &Request, temp: &Path) -> Option<Usage> {
     let mut usage = None;
     run_with_usage(
-        backend,
+        launch,
         request,
-        &SelectionConfig::default(),
         temp,
         None,
         &AtomicBool::new(false),
@@ -216,11 +232,21 @@ fn cache_pi_chat_and_selection_calls_share_it() {
         events,
         session_file: session_file.clone(),
     };
-    let backend = || Backend::Pi {
-        pi: Command::new("pi"),
-        extension: extension.clone(),
-        session_file: session_file.clone(),
-        agent_dir: agent_dir.clone(),
+    let backend = || {
+        launch(
+            Agent::Pi,
+            &cwd,
+            Box::new(draftmux_pi_rpc::oneshot::Oneshot {
+                pi: Command::new("pi"),
+                cwd: cwd.clone(),
+                session_file: session_file.clone(),
+                agent_dir: agent_dir.clone(),
+                extension: extension.clone(),
+                model: None,
+                thinking: None,
+                context_files: true,
+            }),
+        )
     };
     let ask = "Reply with exactly OK. Don't use tools or edit the draft.";
 
@@ -228,16 +254,16 @@ fn cache_pi_chat_and_selection_calls_share_it() {
     chat.turn(ask);
     assert_cached(
         "selection after the chat",
-        select(backend(), &alternatives(&cwd, "quick"), &temp),
+        select(backend(), &alternatives("quick"), &temp),
     );
     assert_cached(
         "another selection",
-        select(backend(), &alternatives(&cwd, "short"), &temp),
+        select(backend(), &alternatives("short"), &temp),
     );
     assert_cached("the next chat turn", chat.turn(ask));
     assert_cached(
         "selection after that turn",
-        select(backend(), &alternatives(&cwd, "brief"), &temp),
+        select(backend(), &alternatives("brief"), &temp),
     );
     chat.agent.stop();
 }
@@ -305,18 +331,27 @@ fn cache_claude_selection_calls_share_it() {
     // Claude's directory for the temporary cwd, empty now.
     let _ = fs::remove_dir(stored.parent().unwrap());
 
-    let backend = || Backend::Claude {
-        program: program.clone(),
-        env: std::env::vars_os().collect(),
-        session: session.clone(),
+    let backend = || {
+        launch(
+            Agent::Claude,
+            &cwd,
+            super::launch::claude(
+                program.clone(),
+                std::env::vars_os().collect(),
+                cwd.clone(),
+                session.clone(),
+                None,
+                None,
+            ),
+        )
     };
-    select(backend(), &alternatives(&cwd, "quick"), &temp);
+    select(backend(), &alternatives("quick"), &temp);
     assert_cached(
         "another selection",
-        select(backend(), &alternatives(&cwd, "short"), &temp),
+        select(backend(), &alternatives("short"), &temp),
     );
     assert_cached(
         "a third selection",
-        select(backend(), &alternatives(&cwd, "brief"), &temp),
+        select(backend(), &alternatives("brief"), &temp),
     );
 }

@@ -12,11 +12,13 @@
 //!   app's Install CLI put it;
 //! - on macOS, the CLI inside the OpenCode desktop app.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use draftmux_opencode_rpc::{CommandFactory, ModelRef, OpencodeAgent};
@@ -150,7 +152,7 @@ fn version(program: &Path, vars: &[(OsString, OsString)]) -> Result<semver::Vers
         .env_clear()
         .envs(vars.iter().map(|(k, v)| (k, v)))
         .arg("--version");
-    let output = crate::process::run("opencode", command, None, VERSION_TIMEOUT, None)?;
+    let output = draftmux_process::run("opencode", command, None, VERSION_TIMEOUT, None)?;
     parse_version(&output).ok_or_else(|| {
         format!(
             "{} --version printed {:?}, not a version",
@@ -182,8 +184,6 @@ pub fn command_factory(
     })
 }
 
-type Live = Mutex<HashMap<String, Weak<OpencodeAgent>>>;
-
 /// The stored `model` as opencode takes it.
 pub fn model_ref(model: &OpencodeModel) -> ModelRef {
     ModelRef {
@@ -193,23 +193,24 @@ pub fn model_ref(model: &OpencodeModel) -> ModelRef {
     }
 }
 
-/// The chat's opencode agents by draft ID, while the chat holds them.
-fn live() -> &'static Live {
-    static LIVE: OnceLock<Live> = OnceLock::new();
-    LIVE.get_or_init(Live::default)
-}
+/// The chat's opencode agents by draft ID, while the chat holds them, so
+/// that selection actions run on the chat's server rather than a server of
+/// their own. Clones share the agents.
+#[derive(Clone, Default)]
+pub struct ChatServers(Rc<RefCell<HashMap<String, Weak<OpencodeAgent>>>>);
 
-/// Makes `agent` the one [`agent`] returns for the draft `id`.
-pub fn register(id: &str, agent: &Arc<OpencodeAgent>) {
-    let mut live = live().lock().unwrap();
-    live.retain(|_, agent| agent.strong_count() > 0);
-    live.insert(id.to_owned(), Arc::downgrade(agent));
-}
+impl ChatServers {
+    /// Makes `agent` the one [`ChatServers::agent`] returns for draft `id`.
+    pub fn register(&self, id: &str, agent: &Arc<OpencodeAgent>) {
+        let mut agents = self.0.borrow_mut();
+        agents.retain(|_, agent| agent.strong_count() > 0);
+        agents.insert(id.to_owned(), Arc::downgrade(agent));
+    }
 
-/// The chat's agent for the draft `id`, while the chat holds it, so that
-/// selection actions run on its server rather than a server of their own.
-pub fn agent(id: &str) -> Option<Arc<OpencodeAgent>> {
-    live().lock().unwrap().get(id)?.upgrade()
+    /// The chat's agent for draft `id`, while the chat holds it.
+    pub fn agent(&self, id: &str) -> Option<Arc<OpencodeAgent>> {
+        self.0.borrow().get(id)?.upgrade()
+    }
 }
 
 /// The value of the variable `name`, ignoring case on Windows.

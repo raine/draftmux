@@ -27,7 +27,6 @@ mod performance;
 // Linux and Windows share one implementation.
 #[cfg_attr(not(target_os = "macos"), path = "platform_linux.rs")]
 mod platform;
-mod process;
 mod profiles;
 mod resources;
 mod restore;

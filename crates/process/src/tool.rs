@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use draftmux_process::Group;
+use crate::Group;
 
 /// How often a run checks its cancel flag.
 const CANCEL_POLL: Duration = Duration::from_millis(50);
@@ -68,8 +68,8 @@ impl Spawned {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // Its own group, so a timeout kills its children too.
-        let (mut child, group) = draftmux_process::spawn(&mut command)
-            .map_err(|err| format!("Couldn't run {name}: {err}"))?;
+        let (mut child, group) =
+            crate::spawn(&mut command).map_err(|err| format!("Couldn't run {name}: {err}"))?;
         // Each pipe on its own thread, so a full pipe never blocks the
         // others. Readers send chunks as they arrive, so what was written
         // before a timeout is kept even if the pipe stays open.
@@ -213,6 +213,50 @@ fn first_line(output: &[u8]) -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(str::to_string)
+}
+
+/// Splits a process's stdout into lines as its chunks arrive, holding at
+/// most `max` bytes of a line.
+pub struct Lines {
+    line: Vec<u8>,
+    max: usize,
+}
+
+impl Lines {
+    pub fn new(max: usize) -> Self {
+        Self {
+            line: Vec::new(),
+            max,
+        }
+    }
+
+    /// Passes each line `bytes` completes, with its newline, to `on_line`.
+    /// Fails with `too_long()` once a line would exceed the limit, or with
+    /// `on_line`'s error.
+    pub fn feed<E>(
+        &mut self,
+        bytes: &[u8],
+        too_long: impl FnOnce() -> E,
+        mut on_line: impl FnMut(&[u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for part in bytes.split_inclusive(|b| *b == b'\n') {
+            if self.line.len() + part.len() > self.max {
+                return Err(too_long());
+            }
+            self.line.extend_from_slice(part);
+            if part.last() == Some(&b'\n') {
+                let result = on_line(&self.line);
+                self.line.clear();
+                result?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the output ended mid-line.
+    pub fn incomplete(&self) -> bool {
+        !self.line.is_empty()
+    }
 }
 
 // The tests run shell scripts.

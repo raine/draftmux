@@ -6,11 +6,16 @@
 //! Draftmux never reads agy's credentials or conversation storage; agy's
 //! own agent loop runs every turn.
 
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use draftmux_agent::ToolKind;
+use draftmux_agent::generation;
 
+use crate::agent::Setting;
 use crate::contract::Flavor;
+use crate::oneshot::{Oneshot, OneshotSpec};
 use crate::protocol::ToolCall;
 
 /// The program's name on the PATH.
@@ -48,6 +53,75 @@ pub fn clean_args(command: &mut Command, id: &str) {
 /// Adds the argument that prints agy's version.
 pub fn version_args(command: &mut Command) {
     command.arg("--version");
+}
+
+/// A one-off request in a new agy session of its own, such as a selection
+/// action: agy's ACP server in `cwd`, on agy's own setup with `model` and
+/// `thought_level` when set, in the mode that asks before edits and
+/// commands, so every tool call is rejected. Its session is deleted
+/// afterwards. It knows nothing of the draft's conversation beyond what the
+/// prompt says.
+pub struct Request {
+    /// The `agy` executable.
+    pub program: PathBuf,
+    /// The exact environment agy runs with.
+    pub env: Vec<(OsString, OsString)>,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub thought_level: Option<String>,
+}
+
+impl generation::Oneshot for Request {
+    fn start(self: Box<Self>, _temp_parent: &Path) -> Result<Box<dyn generation::Started>, String> {
+        let Request {
+            program,
+            env,
+            cwd,
+            model,
+            thought_level,
+        } = *self;
+        let mut command = env_command(&program, &env);
+        command.args(acp_args());
+        let mut settings = Vec::new();
+        if let Some((id, value)) = FLAVOR.ask_mode {
+            settings.push(Setting {
+                id: id.into(),
+                value: value.into(),
+                required: true,
+            });
+        }
+        for (id, value) in [
+            (FLAVOR.model_option, model),
+            (FLAVOR.thinking_option, thought_level),
+        ] {
+            if let Some(value) = value {
+                settings.push(Setting {
+                    id: id.into(),
+                    value,
+                    required: false,
+                });
+            }
+        }
+        let oneshot = Oneshot::start(OneshotSpec {
+            product: PRODUCT.into(),
+            command,
+            cwd,
+            settings,
+            cleanup: Some(Box::new(move |id| {
+                let mut command = env_command(&program, &env);
+                clean_args(&mut command, id);
+                command
+            })),
+        })?;
+        Ok(Box::new(oneshot))
+    }
+}
+
+/// A command for `program` with exactly `env`.
+fn env_command(program: &Path, env: &[(OsString, OsString)]) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+    command
 }
 
 /// The version agy printed for `--version` when it is supported, else a

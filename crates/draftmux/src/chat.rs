@@ -42,6 +42,7 @@ use draftmux_storage::{
 use draftmux_ui::assets::QUOTE_ICON;
 
 use crate::agent_info;
+use crate::opencode::ChatServers;
 use crate::profiles::ProfileCatalog;
 use draftmux_ui::shadow;
 use draftmux_ui::theme::{self, Palette};
@@ -139,6 +140,7 @@ pub struct DraftChat {
     chat: Entity<Chat>,
     drafts: Drafts,
     quotes: Entity<Quotes>,
+    opencode: ChatServers,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -146,11 +148,13 @@ impl DraftChat {
     pub fn new(draft_editor: Entity<Editor>, cx: &mut Context<Self>) -> Self {
         let drafts = Drafts::default();
         let quotes = cx.new(|cx| Quotes::new(draft_editor.clone(), cx));
+        let opencode = ChatServers::default();
         let host = DraftHost {
             drafts: drafts.clone(),
             quotes: quotes.clone(),
             draft_editor,
             owner: cx.weak_entity(),
+            opencode: opencode.clone(),
         };
         let chat = cx.new(|cx| Chat::new(Rc::new(host), cx));
         let subscriptions = vec![
@@ -164,8 +168,15 @@ impl DraftChat {
             chat,
             drafts,
             quotes,
+            opencode,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The opencode agents the chat holds, whose servers selection actions
+    /// run on.
+    pub fn opencode_servers(&self) -> ChatServers {
+        self.opencode.clone()
     }
 
     fn chat_event(&mut self, event: &draftmux_chat_ui::ChatEvent, cx: &mut Context<Self>) {
@@ -602,6 +613,7 @@ struct DraftHost {
     quotes: Entity<Quotes>,
     draft_editor: Entity<Editor>,
     owner: WeakEntity<DraftChat>,
+    opencode: ChatServers,
 }
 
 impl DraftHost {
@@ -617,6 +629,7 @@ impl ChatHost for DraftHost {
         };
         let ready = ShellEnv::ready(cx);
         let owner = self.owner.clone();
+        let servers = self.opencode.clone();
         let id = id.to_owned();
         cx.spawn(async move |cx| {
             let env = ready.await;
@@ -662,7 +675,8 @@ impl ChatHost for DraftHost {
                         async move { crate::opencode::program(env.vars()) }
                     };
                     let program = cx.background_executor().spawn(find).await?;
-                    let (agent, events) = opencode_agent(&draft, opencode, &env, program)?;
+                    let (agent, events) =
+                        opencode_agent(&draft, opencode, &env, program, &servers)?;
                     (agent, events, None)
                 }
             };
@@ -1011,7 +1025,7 @@ pub(crate) fn claude_version(
     env: &[(OsString, OsString)],
 ) -> Result<String, String> {
     let command = draftmux_claude_rpc::version_command(program, env);
-    let output = crate::process::run("Claude Code", command, None, VERSION_TIMEOUT, None)?;
+    let output = draftmux_process::run("Claude Code", command, None, VERSION_TIMEOUT, None)?;
     draftmux_claude_rpc::check_version(program, &output)
 }
 
@@ -1047,7 +1061,7 @@ pub(crate) fn check_agy(program: &Path, env: &[(OsString, OsString)]) -> Result<
         let mut command = std::process::Command::new(program);
         command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
         draftmux_acp_rpc::agy::version_args(&mut command);
-        let output = crate::process::run("Antigravity", command, None, VERSION_TIMEOUT, None)?;
+        let output = draftmux_process::run("Antigravity", command, None, VERSION_TIMEOUT, None)?;
         let version = draftmux_acp_rpc::agy::check_version(&output)?;
         eprintln!("draftmux: Antigravity {version} at {}", program.display());
         Ok(())
@@ -1151,6 +1165,7 @@ fn opencode_agent(
     session: &OpencodeSession,
     env: &ShellEnv,
     program: PathBuf,
+    servers: &ChatServers,
 ) -> Result<(Arc<dyn Agent>, Events), String> {
     let cwd = draft.meta.cwd.clone();
     let spec = draftmux_opencode_rpc::LaunchSpec {
@@ -1168,7 +1183,7 @@ fn opencode_agent(
     let context = draft_context(draft);
     let (agent, events) = draftmux_opencode_rpc::OpencodeAgent::new(spec, config, context, &cwd)?;
     let agent = Arc::new(agent);
-    crate::opencode::register(&draft.id, &agent);
+    servers.register(&draft.id, &agent);
     Ok((agent, events))
 }
 

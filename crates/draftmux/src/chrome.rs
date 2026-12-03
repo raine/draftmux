@@ -487,11 +487,13 @@ impl Chrome {
             selection.set_sticky(true);
             selection
         });
+        let opencode = chat.read(cx).opencode_servers();
         let selection = cx.new(|cx| {
             SelectionPopover::new(
                 editor.clone(),
                 preview_selection.clone(),
                 store.clone(),
+                opencode,
                 window,
                 cx,
             )

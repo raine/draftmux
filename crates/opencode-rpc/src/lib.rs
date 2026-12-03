@@ -20,7 +20,8 @@
 //! and model, and [`switch_model`] may move it to another model;
 //! [`generate`] answers a one-off prompt from a session's context, as for
 //! selection actions, and [`models`] lists opencode's models. Each runs a
-//! server of its own for the request.
+//! server of its own for the request. [`oneshot`] runs [`generate`] through
+//! the one-off request contract, on the chat's server when there is one.
 //!
 //! The protocol follows opencode 2.4.3 as observed:
 //!
@@ -37,6 +38,7 @@ mod agent;
 mod contract;
 mod error;
 mod http;
+pub mod oneshot;
 mod policy;
 mod server;
 mod session;

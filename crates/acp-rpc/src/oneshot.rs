@@ -6,6 +6,11 @@
 //!
 //! The agent runs the turn on its own setup; only the prompt says what the
 //! call is about.
+//!
+//! A started [`Oneshot`] runs through the [`draftmux_agent::generation`]
+//! contract, which its session updates and stop reason are decoded for. A
+//! cancelled one returns once the agent has had a moment to end the turn,
+//! and is stopped and its session deleted in the background.
 
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +18,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use draftmux_agent::generation::{self, Cancelled, Event, Failure, Stop, Usage};
 use serde_json::{Value, json};
 
 use crate::agent::Setting;
@@ -256,6 +262,105 @@ impl Drop for Oneshot {
     }
 }
 
+impl generation::Started for Oneshot {
+    fn exited(&mut self) -> bool {
+        Oneshot::exited(self)
+    }
+
+    /// The first error from `on_event` stops the events; the turn still
+    /// runs to its end, and the request fails with that error.
+    fn run(
+        self: Box<Self>,
+        prompt: &str,
+        timeout: Duration,
+        cancel: &AtomicBool,
+        on_event: &mut dyn FnMut(Event) -> Result<(), String>,
+    ) -> Result<(), Failure> {
+        let mut decoder = Decoder::default();
+        let mut failed = None;
+        let reply = Oneshot::run(*self, prompt, timeout, cancel, |update| {
+            if failed.is_none()
+                && let Err(err) = decoder.update(update, on_event)
+            {
+                failed = Some(err);
+            }
+        });
+        let error = match (reply, failed) {
+            (_, Some(err)) | (Err(err), None) => err,
+            (Ok(reply), None) => return decoder.end(&reply, on_event).map_err(Failure::Failed),
+        };
+        Err(Failure::of(error, cancel, Cancelled::Stopping))
+    }
+}
+
+/// A turn's `session/update`s and its end as [`Event`]s.
+#[derive(Default)]
+struct Decoder {
+    /// A reply has started.
+    replied: bool,
+    /// The last update was a thought chunk.
+    thinking: bool,
+}
+
+impl Decoder {
+    /// A tool call starts the reply over: the text before it was
+    /// commentary.
+    fn update(
+        &mut self,
+        update: &Value,
+        emit: &mut dyn FnMut(Event) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let kind = update["sessionUpdate"].as_str();
+        let thinking = kind == Some("agent_thought_chunk");
+        if thinking && !self.thinking {
+            emit(Event::Thinking)?;
+        }
+        self.thinking = thinking;
+        match kind {
+            Some("agent_message_chunk") => {
+                if !self.replied {
+                    self.replied = true;
+                    emit(Event::Reset)?;
+                }
+                match update["content"]["text"].as_str() {
+                    Some(text) => emit(Event::Text(text.to_owned())),
+                    None => Ok(()),
+                }
+            }
+            Some("tool_call") => {
+                self.replied = true;
+                emit(Event::Reset)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// How the turn ended; its text is what was streamed.
+    fn end(
+        &self,
+        reply: &Reply,
+        emit: &mut dyn FnMut(Event) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let usage = &reply.usage;
+        emit(Event::Usage(usage["inputTokens"].is_u64().then(|| {
+            let count = |key: &str| usage[key].as_u64().unwrap_or(0);
+            Usage {
+                input: count("inputTokens"),
+                cache_read: count("cachedReadTokens"),
+                cache_write: count("cachedWriteTokens"),
+                output: count("outputTokens"),
+            }
+        })))?;
+        emit(Event::Done(match reply.stop_reason.as_deref() {
+            Some("end_turn") => Ok(None),
+            Some("max_tokens") => Err(Stop::Truncated),
+            Some("cancelled") => Err(Stop::Cancelled),
+            Some("refusal") => Err(Stop::Refused),
+            _ => Err(Stop::Unfinished),
+        }))
+    }
+}
+
 type SendFn = dyn Fn(&Value) -> std::io::Result<()> + Send;
 
 /// Queues lines on a connection from another thread.
@@ -420,5 +525,90 @@ fn exit_error(product: &str, status: &str, stderr: &str) -> String {
         format!("{product} exited ({status})")
     } else {
         format!("{product} exited ({status}): {}", tail.join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode(updates: &[Value], reply: Option<Reply>) -> Vec<Event> {
+        let mut decoder = Decoder::default();
+        let mut events = Vec::new();
+        let mut emit = |event| {
+            events.push(event);
+            Ok(())
+        };
+        for update in updates {
+            decoder.update(update, &mut emit).unwrap();
+        }
+        if let Some(reply) = reply {
+            decoder.end(&reply, &mut emit).unwrap();
+        }
+        events
+    }
+
+    fn chunk(kind: &str, text: &str) -> Value {
+        json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}})
+    }
+
+    #[test]
+    fn a_tool_call_starts_the_reply_over_and_thoughts_count_once_per_run() {
+        let events = decode(
+            &[
+                chunk("agent_thought_chunk", "hmm"),
+                chunk("agent_thought_chunk", "more"),
+                chunk("agent_message_chunk", "Let me look."),
+                json!({"sessionUpdate": "tool_call", "toolCallId": "1"}),
+                chunk("agent_thought_chunk", "again"),
+                chunk("agent_message_chunk", "fin"),
+                chunk("agent_message_chunk", "al"),
+            ],
+            Some(Reply {
+                stop_reason: Some("end_turn".into()),
+                usage: json!({"inputTokens": 4, "cachedReadTokens": 5,
+                    "cachedWriteTokens": 6, "outputTokens": 7}),
+            }),
+        );
+        let text = |text: &str| Event::Text(text.into());
+        assert_eq!(
+            events,
+            [
+                Event::Thinking,
+                Event::Reset,
+                text("Let me look."),
+                Event::Reset,
+                Event::Thinking,
+                text("fin"),
+                text("al"),
+                Event::Usage(Some(Usage {
+                    input: 4,
+                    cache_read: 5,
+                    cache_write: 6,
+                    output: 7,
+                })),
+                Event::Done(Ok(None)),
+            ]
+        );
+    }
+
+    #[test]
+    fn stop_reasons_other_than_the_turn_s_end_have_no_text() {
+        for (reason, stop) in [
+            (Some("max_tokens"), Stop::Truncated),
+            (Some("cancelled"), Stop::Cancelled),
+            (Some("refusal"), Stop::Refused),
+            (Some("max_turn_requests"), Stop::Unfinished),
+            (None, Stop::Unfinished),
+        ] {
+            let reply = Reply {
+                stop_reason: reason.map(str::to_owned),
+                usage: Value::Null,
+            };
+            assert_eq!(
+                decode(&[], Some(reply)),
+                [Event::Usage(None), Event::Done(Err(stop))]
+            );
+        }
     }
 }

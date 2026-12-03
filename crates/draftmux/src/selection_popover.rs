@@ -57,7 +57,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -81,10 +80,9 @@ use shell_env::ShellEnv;
 use crate::app_settings::AppSettings;
 use crate::assets::{COMMENT_ICON, SEND_ICON};
 use crate::markup_view::{self, MarkupStyle};
-use crate::resources;
+use crate::opencode::ChatServers;
 use crate::selection::{
-    self, Action as SelectionAction, Agent, Backend as SelectionBackend, Request, SelectionConfig,
-    Warm,
+    self, Action as SelectionAction, Agent, Launch, Request, SelectionConfig, Warm,
 };
 use draftmux_ui::selectable::{SelectionStarted, TextSelection, TrackedClicked};
 use draftmux_ui::theme::{self, Palette};
@@ -281,6 +279,8 @@ pub struct SelectionPopover {
     ghost: Option<GhostCall>,
     /// An agent started when the popover opened, for the next call to take.
     warm: Arc<Mutex<Option<Warm>>>,
+    /// The chat's opencode agents, whose servers calls on opencode run on.
+    opencode: ChatServers,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -466,6 +466,7 @@ impl SelectionPopover {
         editor: Entity<Editor>,
         preview: Entity<TextSelection>,
         store: Store,
+        opencode: ChatServers,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -570,6 +571,7 @@ impl SelectionPopover {
             action_name: SharedString::default(),
             ghost: None,
             warm: Arc::default(),
+            opencode,
             _subscriptions: subscriptions,
         }
     }
@@ -586,16 +588,13 @@ impl SelectionPopover {
     /// the next call doesn't wait for it to load the session. Runs when the
     /// popover opens and whenever a call takes the started agent.
     fn prestart(&mut self, cx: &mut Context<Self>) {
-        let (backend, cwd, config) = match self.backend(cx) {
-            Ok(call) => call,
-            Err(_) => return,
+        let Ok(launch) = self.launch(cx) else {
+            return;
         };
         let slot = self.warm.clone();
         cx.background_executor()
             .spawn(async move {
-                if let Err(err) =
-                    selection::prestart(&slot, backend, &cwd, &config, &std::env::temp_dir())
-                {
+                if let Err(err) = selection::prestart(&slot, launch, &std::env::temp_dir()) {
                     eprintln!("draftmux: starting the selection agent ahead: {err}");
                 }
             })
@@ -1458,47 +1457,11 @@ impl SelectionPopover {
         }
     }
 
-    /// The agent a call on the current draft runs on, the draft's working
-    /// directory and the call's settings.
-    fn backend(&self, cx: &App) -> Result<(SelectionBackend, PathBuf, SelectionConfig), String> {
+    /// The call on the current draft's agent.
+    fn launch(&self, cx: &App) -> Result<Launch, String> {
         let draft = self.draft.as_ref().ok_or("No draft is open.")?;
-        let meta = &draft.meta;
-        // The count is an app preference, read on every call; the rest is
-        // what the draft kept at creation.
-        let alternatives = AppSettings::global(cx).read(cx).settings.alternatives();
-        let config = SelectionConfig::for_draft(meta, alternatives);
         let env = ShellEnv::global(cx).ok_or("Reading the login shell environment…")?;
-        let backend = match &meta.backend {
-            Backend::Pi(pi) => SelectionBackend::Pi {
-                pi: env.command(env.pi().map_err(|err| err.to_string())?),
-                extension: resources::pi_extension().map_err(|err| format!("{err:#}"))?,
-                session_file: pi
-                    .session_file
-                    .clone()
-                    .ok_or("This draft has no pi session yet.")?,
-                agent_dir: pi.agent_dir.clone(),
-            },
-            Backend::Claude(claude) => SelectionBackend::Claude {
-                program: env.claude().map_err(|err| err.to_string())?.to_path_buf(),
-                env: env.vars().to_vec(),
-                session: crate::chat::draft_session(draft, claude),
-            },
-            Backend::Agy(_) => SelectionBackend::Agy {
-                program: crate::chat::find_agy(&env)?,
-                env: env.vars().to_vec(),
-                summary: meta.summary.clone(),
-            },
-            Backend::Opencode(opencode) => SelectionBackend::Opencode {
-                env: env.vars().to_vec(),
-                session: opencode.session_id.clone(),
-                model: opencode
-                    .selection_model
-                    .as_ref()
-                    .map(crate::opencode::model_ref),
-                live: crate::opencode::agent(&draft.id),
-            },
-        };
-        Ok((backend, meta.cwd.clone(), config))
+        selection::launch::launch(draft, &env, &self.opencode)
     }
 
     /// Starts the draft's agent on `action` about `range` of `text`. Its
@@ -1515,9 +1478,12 @@ impl SelectionPopover {
         done: fn(&mut Self, &Arc<AtomicBool>, Result<Vec<String>, String>, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> Result<(CancelOnDrop, Task<()>), String> {
-        let (backend, _, config) = self.backend(cx)?;
+        let launch = self.launch(cx)?;
         let meta = &self.draft.as_ref().ok_or("No draft is open.")?.meta;
-        let request = Request::new(meta, text, range, action);
+        // The count is an app preference, read on every call; the rest is
+        // what the draft kept at creation.
+        let alternatives = AppSettings::global(cx).read(cx).settings.alternatives();
+        let request = Request::new(meta, text, range, action, alternatives);
         let warm = self
             .warm
             .lock()
@@ -1533,9 +1499,8 @@ impl SelectionPopover {
             let cancel = cancel.clone();
             async move {
                 selection::run(
-                    backend,
+                    launch,
                     &request,
-                    &config,
                     &std::env::temp_dir(),
                     warm,
                     &cancel,
@@ -3104,8 +3069,16 @@ mod tests {
                 let editor = cx.new(|cx| Editor::new("Hi there\n", cx));
                 let preview = cx.new(TextSelection::new);
                 let store = Store::new(config.path().join("drafts"));
-                let popover =
-                    cx.new(|cx| SelectionPopover::new(editor.clone(), preview, store, window, cx));
+                let popover = cx.new(|cx| {
+                    SelectionPopover::new(
+                        editor.clone(),
+                        preview,
+                        store,
+                        ChatServers::default(),
+                        window,
+                        cx,
+                    )
+                });
                 (editor, popover)
             })
             .unwrap();
@@ -3217,8 +3190,16 @@ mod tests {
                 let editor = cx.new(|cx| Editor::new("Hi there. Bye now.\n", cx));
                 let preview = cx.new(TextSelection::new);
                 let store = Store::new(config.path().join("drafts"));
-                let popover =
-                    cx.new(|cx| SelectionPopover::new(editor.clone(), preview, store, window, cx));
+                let popover = cx.new(|cx| {
+                    SelectionPopover::new(
+                        editor.clone(),
+                        preview,
+                        store,
+                        ChatServers::default(),
+                        window,
+                        cx,
+                    )
+                });
                 (editor, popover)
             })
             .unwrap();
@@ -3321,8 +3302,16 @@ mod tests {
                 let editor = cx.new(|cx| Editor::new("Hi there\n", cx));
                 let preview = cx.new(TextSelection::new);
                 let store = Store::new(config.path().join("drafts"));
-                let popover =
-                    cx.new(|cx| SelectionPopover::new(editor.clone(), preview, store, window, cx));
+                let popover = cx.new(|cx| {
+                    SelectionPopover::new(
+                        editor.clone(),
+                        preview,
+                        store,
+                        ChatServers::default(),
+                        window,
+                        cx,
+                    )
+                });
                 (editor, popover)
             })
             .unwrap();
@@ -3384,7 +3373,16 @@ mod tests {
                 let editor = cx.new(|cx| Editor::new("Hi there\n", cx));
                 let preview = cx.new(TextSelection::new);
                 let store = Store::new(config.path().join("drafts"));
-                cx.new(|cx| SelectionPopover::new(editor, preview, store, window, cx))
+                cx.new(|cx| {
+                    SelectionPopover::new(
+                        editor,
+                        preview,
+                        store,
+                        ChatServers::default(),
+                        window,
+                        cx,
+                    )
+                })
             })
             .unwrap();
         let draft = |id: &str, model: Option<&str>| Draft {
@@ -3441,7 +3439,7 @@ mod tests {
                 assert!(popover.open.is_some());
                 let meta = &popover.draft.as_ref().unwrap().meta;
                 assert_eq!(
-                    SelectionConfig::for_draft(meta, 3).model.as_deref(),
+                    SelectionConfig::for_draft(meta).model.as_deref(),
                     Some("opus")
                 );
                 // Not the draft the popover is for.
@@ -3466,7 +3464,16 @@ mod tests {
                 let editor = cx.new(|cx| Editor::new("Hi there\n", cx));
                 let preview = cx.new(TextSelection::new);
                 let store = Store::new(config.path().join("drafts"));
-                cx.new(|cx| SelectionPopover::new(editor, preview, store, window, cx))
+                cx.new(|cx| {
+                    SelectionPopover::new(
+                        editor,
+                        preview,
+                        store,
+                        ChatServers::default(),
+                        window,
+                        cx,
+                    )
+                })
             })
             .unwrap();
         let request = Arc::new(AtomicBool::new(false));
@@ -3526,7 +3533,16 @@ mod tests {
                 let editor = cx.new(|cx| Editor::new("Hi there\n", cx));
                 let preview = cx.new(TextSelection::new);
                 let store = Store::new(config.path().join("drafts"));
-                cx.new(|cx| SelectionPopover::new(editor, preview, store, window, cx))
+                cx.new(|cx| {
+                    SelectionPopover::new(
+                        editor,
+                        preview,
+                        store,
+                        ChatServers::default(),
+                        window,
+                        cx,
+                    )
+                })
             })
             .unwrap();
         let cx = &mut gpui::VisualTestContext::from_window(window.into(), cx);
@@ -3625,7 +3641,16 @@ mod tests {
             window.focus(&editor.focus_handle(cx), cx);
             let preview = cx.new(TextSelection::new);
             let store = Store::new(config.join("drafts"));
-            cx.new(|cx| SelectionPopover::new(editor.clone(), preview, store, window, cx))
+            cx.new(|cx| {
+                SelectionPopover::new(
+                    editor.clone(),
+                    preview,
+                    store,
+                    ChatServers::default(),
+                    window,
+                    cx,
+                )
+            })
         });
         cx.run_until_parked();
         (editor, popover, cx)
@@ -3823,8 +3848,16 @@ mod tests {
             window.focus(&editor.focus_handle(cx), cx);
             let preview = cx.new(TextSelection::new);
             let store = Store::new(config.path().join("drafts"));
-            let popover =
-                cx.new(|cx| SelectionPopover::new(editor.clone(), preview, store, window, cx));
+            let popover = cx.new(|cx| {
+                SelectionPopover::new(
+                    editor.clone(),
+                    preview,
+                    store,
+                    ChatServers::default(),
+                    window,
+                    cx,
+                )
+            });
             root.update(cx, |root, _| root.popover = Some(popover.clone()));
             popover
         });
@@ -3996,8 +4029,16 @@ mod tests {
             window.focus(&editor.focus_handle(cx), cx);
             let preview = cx.new(TextSelection::new);
             let store = Store::new(config.path().join("drafts"));
-            let popover =
-                cx.new(|cx| SelectionPopover::new(editor.clone(), preview, store, window, cx));
+            let popover = cx.new(|cx| {
+                SelectionPopover::new(
+                    editor.clone(),
+                    preview,
+                    store,
+                    ChatServers::default(),
+                    window,
+                    cx,
+                )
+            });
             root.update(cx, |root, _| root.popover = Some(popover.clone()));
             popover
         });

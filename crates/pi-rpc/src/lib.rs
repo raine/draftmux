@@ -19,6 +19,9 @@
 //! extensions and `--tools` through the [`CommandFactory`]. Prompts can
 //! carry images ([`Agent::prompt_content`]).
 //!
+//! [`oneshot`] runs one-off requests beside the draft's conversation, such
+//! as selection actions.
+//!
 //! A draft's session is created once at handoff by [`fork`], which forks the
 //! source pi session, blocks until pi has exited and leaves images in tool
 //! results out of the copy.
@@ -28,6 +31,7 @@ mod connection;
 mod contract;
 mod fork;
 mod images;
+pub mod oneshot;
 mod protocol;
 
 pub use agent::{
