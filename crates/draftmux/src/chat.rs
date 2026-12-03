@@ -413,8 +413,14 @@ impl Quotes {
     }
 
     /// The footer's count of attached selections, which lists their quotes
-    /// above it when clicked.
-    fn chip(&self, quotes: &[Quote], palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// above it when clicked. `agent` names the agent that edits them.
+    fn chip(
+        &self,
+        quotes: &[Quote],
+        agent: &str,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let listed = self.quotes_listed.get();
         let list = listed.then(|| {
             div().absolute().top_0().right_0().child(deferred(
@@ -440,7 +446,7 @@ impl Quotes {
                                 this.quotes_listed.set(false);
                                 cx.notify();
                             }))
-                            .child(self.stack(quotes, palette, cx)),
+                            .child(self.stack(quotes, agent, palette, cx)),
                     ),
             ))
         });
@@ -490,6 +496,7 @@ impl Quotes {
     fn stack(
         &self,
         quotes: &[Quote],
+        agent: &str,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -517,7 +524,9 @@ impl Quotes {
                     .min_w_0()
                     .truncate()
                     .text_color(palette.faint)
-                    .when(!single, |hint| hint.child("pi edits each one")),
+                    .when(!single, |hint| {
+                        hint.child(format!("{agent} edits each one"))
+                    }),
             )
             .child(
                 div()
@@ -814,7 +823,8 @@ impl ChatHost for DraftHost {
         }
     }
 
-    fn attachments(&self, _id: &str, _window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    fn attachments(&self, id: &str, _window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        let agent = self.agent_info(Some(id), cx).short_name;
         let palette = *theme::palette(cx);
         self.quotes.update(cx, |quotes, cx| {
             let shown = quotes.quotes(&quotes.shown, cx);
@@ -822,7 +832,7 @@ impl ChatHost for DraftHost {
                 quotes.quotes_listed.set(false);
                 return None;
             }
-            Some(quotes.chip(&shown, &palette, cx))
+            Some(quotes.chip(&shown, agent, &palette, cx))
         })
     }
 
@@ -959,21 +969,39 @@ pub(crate) fn claude_program(env: &ShellEnv) -> Result<PathBuf, String> {
 }
 
 /// Fails unless `program`'s Claude Code version is supported. Blocks while
-/// it runs claude with `env`'s allowlisted variables. Only a supported
-/// version is remembered, so a failed check is tried again next time.
+/// it runs claude with `env`'s allowlisted variables.
 pub(crate) fn check_claude(program: &Path, env: &[(OsString, OsString)]) -> Result<(), String> {
-    static SUPPORTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-    if !SUPPORTED
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|known| known == program)
-    {
+    static SUPPORTED: SupportedVersions = SupportedVersions::new();
+    SUPPORTED.check(program, || {
         let version = claude_version(program, env)?;
         eprintln!("draftmux: Claude Code {version} at {}", program.display());
-        SUPPORTED.lock().unwrap().push(program.to_owned());
+        Ok(())
+    })
+}
+
+/// The programs whose version a check found supported. Only a supported
+/// version is remembered, so a failed check is tried again next time.
+struct SupportedVersions(Mutex<Vec<PathBuf>>);
+
+impl SupportedVersions {
+    const fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
     }
-    Ok(())
+
+    /// Runs `check` on `program` unless it passed before. The lock isn't
+    /// held while `check` runs.
+    fn check(
+        &self,
+        program: &Path,
+        check: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.0.lock().unwrap().iter().any(|known| known == program) {
+            return Ok(());
+        }
+        check()?;
+        self.0.lock().unwrap().push(program.to_owned());
+        Ok(())
+    }
 }
 
 /// `program`'s Claude Code version when it is supported, else a message for
@@ -990,7 +1018,14 @@ pub(crate) fn claude_version(
 /// The `agy` on the login shell's PATH, once its version is supported.
 /// Blocks while it runs agy.
 pub(crate) fn agy_program(env: &ShellEnv) -> Result<PathBuf, String> {
-    let program = env.find(draftmux_acp_rpc::agy::PROGRAM).ok_or_else(|| {
+    let program = find_agy(env)?;
+    check_agy(&program, env.vars())?;
+    Ok(program)
+}
+
+/// The `agy` on the login shell's PATH, without running it.
+pub(crate) fn find_agy(env: &ShellEnv) -> Result<PathBuf, String> {
+    env.find(draftmux_acp_rpc::agy::PROGRAM).ok_or_else(|| {
         let mut message = "Antigravity's agy wasn't found on your login shell's PATH. Install \
                            agy or add its directory to PATH in your shell profile, then restart \
                            Draftmux."
@@ -1001,31 +1036,22 @@ pub(crate) fn agy_program(env: &ShellEnv) -> Result<PathBuf, String> {
             ));
         }
         message
-    })?;
-    check_agy(&program, env.vars())?;
-    Ok(program)
+    })
 }
 
 /// Fails unless `program`'s agy version is supported. Blocks while it runs
-/// agy with `env`. Only a supported
-/// version is remembered, so a failed check is tried again next time.
+/// agy with `env`.
 pub(crate) fn check_agy(program: &Path, env: &[(OsString, OsString)]) -> Result<(), String> {
-    static SUPPORTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-    if !SUPPORTED
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|known| known == program)
-    {
+    static SUPPORTED: SupportedVersions = SupportedVersions::new();
+    SUPPORTED.check(program, || {
         let mut command = std::process::Command::new(program);
         command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
         draftmux_acp_rpc::agy::version_args(&mut command);
         let output = crate::process::run("Antigravity", command, None, VERSION_TIMEOUT, None)?;
         let version = draftmux_acp_rpc::agy::check_version(&output)?;
         eprintln!("draftmux: Antigravity {version} at {}", program.display());
-        SUPPORTED.lock().unwrap().push(program.to_owned());
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// The file an Antigravity draft's conversation is recorded in.
@@ -1224,6 +1250,25 @@ mod tests {
         let agy = summary_message(&draft(Source::agy("conv-1"))).unwrap();
         assert!(agy.contains("The reviewer is Odile."), "{agy}");
         assert!(!agy.contains("transcript"), "{agy}");
+    }
+
+    /// A version check passes once per program; a failed one runs again.
+    #[test]
+    fn only_a_supported_version_is_remembered() {
+        let supported = SupportedVersions::new();
+        let runs = std::cell::Cell::new(0);
+        let check = |result: Result<(), String>| {
+            || {
+                runs.set(runs.get() + 1);
+                result
+            }
+        };
+        let (a, b) = (Path::new("/bin/a"), Path::new("/bin/b"));
+        assert!(supported.check(a, check(Err("old".into()))).is_err());
+        assert!(supported.check(a, check(Ok(()))).is_ok());
+        assert!(supported.check(a, check(Err("unseen".into()))).is_ok());
+        assert!(supported.check(b, check(Err("old".into()))).is_err());
+        assert_eq!(runs.get(), 3);
     }
 
     #[test]

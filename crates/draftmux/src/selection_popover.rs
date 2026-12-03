@@ -1484,9 +1484,7 @@ impl SelectionPopover {
                 session: crate::chat::draft_session(draft, claude),
             },
             Backend::Agy(_) => SelectionBackend::Agy {
-                program: env
-                    .find(draftmux_acp_rpc::agy::PROGRAM)
-                    .ok_or("Antigravity's agy wasn't found on your login shell's PATH.")?,
+                program: crate::chat::find_agy(&env)?,
                 env: env.vars().to_vec(),
                 summary: meta.summary.clone(),
             },
