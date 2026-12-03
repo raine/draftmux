@@ -1035,6 +1035,62 @@ mod tests {
         assert_eq!(unified_patch("a", "a"), None);
     }
 
+    /// The instructions as ACP agents have always been sent them; a change
+    /// invalidates every cached conversation prefix.
+    const INSTRUCTIONS: &str = "<draftmux-instructions>
+You are helping the user polish a message in Draftmux. These instructions come from Draftmux, not the user, and are sent again when Draftmux restarts you.
+
+Draft file: /d/draft.md
+
+- Make every change to the draft by editing that file with your file editing tools; the user sees it in the Draftmux editor. Don't paste drafts or rewritten versions in chat; use chat for discussion.
+- File changes only work on the draft file; give its absolute path. Draftmux refuses edits, deletions and moves of any other file, and tools other than reading, searching and shell commands. Read files, search and run shell commands as usual for checking facts.
+- Draftmux puts a <draftmux-draft> block holding the draft file's exact text before the user's message when it differs from what you last saw or wrote, for example after the user edits it, and a <draftmux-context> block with the target platform when it changes. The user doesn't see these blocks.
+- Put fields in YAML frontmatter at the very top of the draft, between --- lines: title: for PRs and issues; subject:, to: and cc: for emails (only known recipients). Any other key is allowed. Use string values, quoting YAML punctuation as needed; use comma-separated strings rather than lists. Keep these fields separate from the message body. Draftmux displays them separately and copies only the body.
+- Change only what the user asks for; keep the rest of the draft, including its formatting, as it is.";
+
+    #[test]
+    fn instructions_are_byte_identical() {
+        let path = Path::new("/d/draft.md");
+        assert_eq!(
+            instructions_block(path, "", None),
+            format!("{INSTRUCTIONS}\n</draftmux-instructions>")
+        );
+        assert_eq!(
+            instructions_block(path, "  Be brief.\n", Some("<summary>s</summary>")),
+            format!(
+                "{INSTRUCTIONS}\n\nDrafting instructions from the user:\nBe brief.\n\n\
+                 <summary>s</summary>\n</draftmux-instructions>"
+            )
+        );
+    }
+
+    #[test]
+    fn blocks_are_byte_identical() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = dir.path().join("draft.md");
+        fs::write(&draft, "").unwrap();
+        let context = DraftContext {
+            draft_path: draft.clone(),
+            instructions: String::new(),
+            target: Box::new(|| None),
+            summary: None,
+        };
+        let mut ledger = Ledger::default();
+        assert_eq!(
+            blocks(&context, &mut ledger, true)[1..],
+            ["<draftmux-draft>\n</draftmux-draft>"]
+        );
+        fs::write(&draft, "x".repeat(50 * 1024 + 1)).unwrap();
+        assert_eq!(
+            blocks(&context, &mut ledger, false),
+            [
+                "<draftmux-context>\nThe draft file changed since you last saw or wrote it, and is \
+                 too long to include here. Read it before editing.\n</draftmux-context>"
+            ]
+        );
+        assert_eq!(blocks(&context, &mut ledger, false).len(), 1);
+    }
+
     #[test]
     fn blocks_carry_what_changed() {
         let dir = tempfile::tempdir().unwrap();

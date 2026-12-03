@@ -902,6 +902,7 @@ impl Observer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn tool_kinds_follow_opencode_names() {
@@ -1026,6 +1027,84 @@ mod tests {
         assert_eq!(history.earlier, 1);
         assert!(history.messages.is_empty());
         assert_eq!(history.context, None);
+    }
+
+    /// The rules as opencode has always been sent them; a change
+    /// invalidates every cached conversation prefix.
+    const INSTRUCTIONS: &str = "<draftmux-instructions>
+You are helping the user polish a message in Draftmux. These instructions come from Draftmux, not the user.
+
+Draft file: /d/draft.md
+
+- Make every change to the draft by editing that file with the edit or write tool; the user sees it in the Draftmux editor. Don't paste drafts or rewritten versions in chat; use chat for discussion.
+- Edits only work on the draft file; give its absolute path. Reading, searching and shell commands work as usual for checking facts.
+- Draftmux puts a <draftmux-draft> message holding the draft file's exact text before the user's message when it differs from what you last read, edited or wrote, for example after the user edits it, and a <draftmux-context> message with the target platform when it changes. The user doesn't see these messages.
+- Put fields in YAML frontmatter at the very top of the draft, between --- lines: title: for PRs and issues; subject:, to: and cc: for emails (only known recipients). Any other key is allowed. Use string values, quoting YAML punctuation as needed; use comma-separated strings rather than lists. Keep these fields separate from the message body. Draftmux displays them separately and copies only the body.
+- Change only what the user asks for; keep the rest of the draft, including its formatting, as it is.";
+
+    /// A context for the draft at `draft` with `instructions` and `summary`.
+    fn golden_context(draft: &Path, instructions: &str, summary: Option<&str>) -> DraftContext {
+        DraftContext {
+            draft_path: draft.to_path_buf(),
+            directory: PathBuf::from("/d"),
+            instructions: instructions.into(),
+            target: Box::new(|| Some("plain text".into())),
+            summary: summary.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn instructions_are_byte_identical() {
+        let path = Path::new("/d/draft.md");
+        assert_eq!(
+            instructions(&golden_context(path, "", None)),
+            format!("{INSTRUCTIONS}\n</draftmux-instructions>")
+        );
+        assert_eq!(
+            instructions(&golden_context(
+                path,
+                "  Be brief.\n",
+                Some("<summary>s</summary>")
+            )),
+            format!(
+                "{INSTRUCTIONS}\n\nDrafting instructions from the user:\nBe brief.\n\n\
+                 <summary>s</summary>\n</draftmux-instructions>"
+            )
+        );
+    }
+
+    #[test]
+    fn messages_are_byte_identical() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = dir.path().join("draft.md");
+        fs::write(&draft, "").unwrap();
+        let context = golden_context(&draft, "", None);
+        let mut ledger = Ledger::default();
+        let first = messages(&context, &mut ledger);
+        assert_eq!(first[0].0, instructions(&context));
+        assert_eq!(first[0].1, json!({"draftmux": "instructions"}));
+        assert_eq!(
+            first[1..],
+            [
+                (
+                    "<draftmux-context>\nTarget platform: plain text\n</draftmux-context>".into(),
+                    json!({"draftmux": "context"})
+                ),
+                (
+                    "<draftmux-draft>\n</draftmux-draft>".into(),
+                    json!({"draftmux": "draft"})
+                ),
+            ]
+        );
+        fs::write(&draft, "x".repeat(50 * 1024 + 1)).unwrap();
+        let long = (
+            "<draftmux-context>\nThe draft file changed since you last read, edited or wrote it, \
+             and is too long to include here. Read it before editing.\n</draftmux-context>"
+                .to_owned(),
+            json!({"draftmux": "draft"}),
+        );
+        assert_eq!(messages(&context, &mut ledger), [long.clone()]);
+        assert_eq!(messages(&context, &mut ledger), [long]);
     }
 
     #[test]

@@ -972,3 +972,91 @@ fn full_read(detail: Option<&Value>) -> Option<&str> {
             .is_some_and(|(shown, total)| shown >= total);
     whole.then(|| file["content"].as_str()).flatten()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The instructions as Claude has always been sent them; a change
+    /// invalidates every cached conversation prefix.
+    const INSTRUCTIONS: &str = "<draftmux-instructions>
+You are helping the user polish a message in Draftmux. These instructions come from Draftmux, not the user, and are sent again when Draftmux restarts you.
+
+Draft file: /d/draft.md
+
+- Make every change to the draft by editing that file with the Edit or Write tool; the user sees it in the Draftmux editor. Don't paste drafts or rewritten versions in chat; use chat for discussion.
+- Edit and Write only work on the draft file; give its absolute path. Read, Glob, Grep and Bash work as usual for checking facts; Bash can't run commands in the background.
+- Draftmux puts a <draftmux-draft> block holding the draft file's exact text before the user's message when it differs from what you last read, edited or wrote, for example after the user edits it, and a <draftmux-context> block with the target platform when it changes. The user doesn't see these blocks.
+- Read the draft once before your first Edit or Write after these instructions: the tools refuse a file you haven't read since they were sent, even when a <draftmux-draft> block shows its text.
+- Put fields in YAML frontmatter at the very top of the draft, between --- lines: title: for PRs and issues; subject:, to: and cc: for emails (only known recipients). Any other key is allowed. Use string values, quoting YAML punctuation as needed; use comma-separated strings rather than lists. Keep these fields separate from the message body. Draftmux displays them separately and copies only the body.
+- Change only what the user asks for; keep the rest of the draft, including its formatting, as it is.";
+
+    #[test]
+    fn instructions_are_byte_identical() {
+        let path = Path::new("/d/draft.md");
+        assert_eq!(
+            instructions_block(path, "", None),
+            format!("{INSTRUCTIONS}\n</draftmux-instructions>")
+        );
+        assert_eq!(
+            instructions_block(path, "  Be brief.\n", Some("<summary>s</summary>")),
+            format!(
+                "{INSTRUCTIONS}\n\nDrafting instructions from the user:\nBe brief.\n\n\
+                 <summary>s</summary>\n</draftmux-instructions>"
+            )
+        );
+    }
+
+    fn context(draft: &Path) -> DraftContext {
+        DraftContext {
+            draft_path: draft.to_path_buf(),
+            instructions: "Be brief.".into(),
+            target: Box::new(|| Some("plain text".into())),
+            summary: None,
+        }
+    }
+
+    #[test]
+    fn blocks_are_byte_identical() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = dir.path().join("draft.md");
+        fs::write(&draft, "Hello").unwrap();
+        let context = context(&draft);
+        let mut ledger = Ledger::default();
+        let first = blocks(&context, &mut ledger, true);
+        assert_eq!(
+            first[1..],
+            [
+                "<draftmux-context>\nTarget platform: plain text\n</draftmux-context>",
+                "<draftmux-draft>\nHello\n</draftmux-draft>",
+            ]
+        );
+        assert_eq!(
+            first[0],
+            instructions_block(&draft, "Be brief.", None),
+            "the instructions block"
+        );
+        fs::write(&draft, "Hi\n").unwrap();
+        assert_eq!(
+            blocks(&context, &mut ledger, false),
+            ["<draftmux-draft>\nHi\n</draftmux-draft>"]
+        );
+        fs::write(&draft, "").unwrap();
+        assert_eq!(
+            blocks(&context, &mut ledger, false),
+            ["<draftmux-draft>\n</draftmux-draft>"]
+        );
+        fs::write(&draft, "x".repeat(50 * 1024)).unwrap();
+        assert_eq!(blocks(&context, &mut ledger, false).len(), 1);
+        fs::write(&draft, "x".repeat(50 * 1024 + 1)).unwrap();
+        assert_eq!(
+            blocks(&context, &mut ledger, false),
+            [
+                "<draftmux-context>\nThe draft file changed since you last read, edited or wrote it, \
+                 and is too long to include here. Read it before editing.\n</draftmux-context>"
+            ]
+        );
+        // Nothing was seen, so the same long draft is reported again.
+        assert_eq!(blocks(&context, &mut ledger, false).len(), 1);
+    }
+}
