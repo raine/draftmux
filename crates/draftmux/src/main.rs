@@ -1,4 +1,5 @@
 mod about_window;
+mod agent_info;
 mod app_settings;
 mod assets;
 mod blank;
@@ -27,6 +28,7 @@ mod performance;
 #[cfg_attr(not(target_os = "macos"), path = "platform_linux.rs")]
 mod platform;
 mod process;
+mod profiles;
 mod resources;
 mod restore;
 mod sample;
@@ -47,7 +49,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context as _, Result};
 use clap::{CommandFactory, Parser, Subcommand};
-use draftmux_chat_ui::{model_picker, profiles};
+use draftmux_chat_ui::model_picker;
 use draftmux_storage::Store;
 use draftmux_ui::{menu, selectable, theme};
 

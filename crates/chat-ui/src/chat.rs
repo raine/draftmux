@@ -30,7 +30,7 @@ use gpui::{
 
 use crate::chat_model::ChatModel;
 use crate::edit_changes::{self, EditChange, EditHunk};
-use crate::host::{AgentKind, ChatHost, StartedAgent};
+use crate::host::{AgentInfo, ChatHost, StartedAgent};
 use draftmux_core::drafts::tilde;
 use draftmux_markup_view::{self as markup_view, MarkupStyle, SelectBody};
 use draftmux_ui::activity::{WAVE_PERIOD, WAVE_STAGGER, spinner, wave};
@@ -129,7 +129,7 @@ impl SendState {
 }
 
 struct Session {
-    kind: AgentKind,
+    agent_info: AgentInfo,
     /// `Err` says why the agent can't start.
     agent: Option<Result<Arc<dyn Agent>, String>>,
     transcript: Transcript,
@@ -165,11 +165,6 @@ struct Session {
 }
 
 impl Session {
-    /// The agent's name in the chat's own text.
-    fn agent_name(&self) -> &'static str {
-        self.kind.short_name()
-    }
-
     /// Whether the agent is still starting or the earlier conversation is
     /// still loading. An agent that can't start isn't starting.
     fn starting(&self) -> bool {
@@ -376,7 +371,7 @@ impl Chat {
                     self.sessions.insert(
                         id.clone(),
                         Session {
-                            kind: self.host.agent_kind(&id, cx),
+                            agent_info: self.host.agent_info(Some(&id), cx),
                             agent: None,
                             transcript: Transcript::default(),
                             list,
@@ -463,12 +458,12 @@ impl Chat {
             Ok(StartedAgent {
                 agent,
                 events,
-                backend,
+                model,
                 tasks,
             }) => {
                 session.model = Some({
                     let agent = agent.clone();
-                    cx.new(|_| ChatModel::new(agent, backend, composer))
+                    cx.new(|_| ChatModel::new(agent, model, composer))
                 });
                 session._host_tasks = tasks;
                 (Ok(agent), Some(events))
@@ -501,7 +496,7 @@ impl Chat {
         }
         if !session.history_loaded {
             session.history_loaded = true;
-            // Requested before any prompt can be sent, so the history pi
+            // Requested before any prompt can be sent, so the history the agent
             // returns doesn't include it.
             Self::load_history(id, &*agent, cx);
         }
@@ -1228,8 +1223,10 @@ impl Chat {
     }
 
     fn header(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let kind = self.session().map_or(AgentKind::Pi, |session| session.kind);
-        let (icon, icon_size) = kind.icon();
+        let agent = match self.session() {
+            Some(session) => session.agent_info,
+            None => self.host.agent_info(None, cx),
+        };
         let id = self.current.as_deref();
         let switch = id.and_then(|id| self.host.switch_offer(id, cx));
         let busy = self.busy();
@@ -1253,8 +1250,8 @@ impl Chat {
                     .gap(px(7.))
                     .child(
                         svg()
-                            .path(icon)
-                            .size(px(icon_size))
+                            .path(agent.icon)
+                            .size(px(agent.icon_size))
                             .flex_none()
                             .text_color(palette.muted),
                     )
@@ -1263,7 +1260,7 @@ impl Chat {
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(palette.muted)
-                            .child(kind.title()),
+                            .child(agent.title),
                     )
                     .when_some(switch, |agent, switch| {
                         agent
@@ -1819,7 +1816,7 @@ fn absolute_path(path: &str, cwd: &Path, home: Option<&Path>) -> PathBuf {
 }
 
 /// A streamed reply occupies the waiting slot itself. Tools have their own
-/// spinner; after a tool finishes, show that pi is thinking again.
+/// spinner; after a tool finishes, show that the agent is thinking again.
 fn needs_activity_row(starting: bool, transcript: &Transcript) -> bool {
     starting
         || transcript.compacting
@@ -1834,7 +1831,7 @@ fn needs_activity_row(starting: bool, transcript: &Transcript) -> bool {
 /// The waiting slot before a visible reply replaces it.
 fn activity_row(session: &Session, palette: &Palette, zoom: f32) -> AnyElement {
     let text: SharedString = if session.starting() {
-        format!("Starting {}…", session.agent_name()).into()
+        format!("Starting {}…", session.agent_info.short_name).into()
     } else if session.transcript.compacting {
         "Compacting the conversation…".into()
     } else {

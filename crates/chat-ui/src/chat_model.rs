@@ -1,48 +1,167 @@
 //! The chat's model control: shows the model and thinking setting the
 //! agent resolved for the draft's session, switches the model with a
-//! [`ModelPicker`] and the thinking setting with a menu: pi's thinking
-//! level, Claude Code's effort or the opencode model's variant.
+//! [`ModelPicker`] and the thinking setting with a menu, such as a thinking
+//! level, an effort or a model variant, in the words of the owner's
+//! [`ModelTerms`].
 //!
 //! What it shows always comes from the agent: the owner passes the state of
 //! each new agent process ([`Event::Ready`](draftmux_agent::Event)), and a
-//! switch shows the state the agent reports after it. pi and opencode record
-//! a switch in the session, and a Claude draft's descriptor keeps it, so the
-//! draft keeps the model and thinking setting across restarts. For Claude,
-//! the model a run reported using is shown beside the one chosen.
+//! switch shows the state the agent reports after it. The model a run
+//! reported using ([`State::running`]) is shown beside the one chosen.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use draftmux_agent::{Agent, Error, ErrorKind, Model, State};
-use draftmux_pi_profiles::ModelRef;
 use futures::future::BoxFuture;
 use gpui::{
     Anchor, Context, Entity, FocusHandle, Focusable, MouseButton, SharedString, Subscription,
     Transformation, Window, anchored, deferred, div, percentage, point, prelude::*, px, svg,
 };
 
-use crate::model_picker::{ModelPicker, PickerEvent};
-use crate::profiles::ModelList;
+use crate::model_picker::{ModelList, ModelPicker, PickerEvent};
 use draftmux_ui::assets::CHEVRON_ICON;
 use draftmux_ui::menu::{MenuItem, menu_panel};
 use draftmux_ui::theme;
 
-/// The kind of agent the label is for.
-pub enum Backend {
-    /// A pi agent on the profile with this name.
-    Pi {
-        profile_name: SharedString,
-    },
-    Claude,
-    /// Google Antigravity's `agy`, whose model and thinking level are its
-    /// session's configuration options.
-    Agy,
-    Opencode,
+/// How the model control names an agent's model and thinking setting. The
+/// owner fills it in for each kind of agent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelTerms {
+    /// Starts the model label, such as "Claude".
+    pub prefix: &'static str,
+    /// The label after the prefix when no model is set, such as "default
+    /// model".
+    pub unset: &'static str,
+    /// Whether a set model's label starts with the prefix.
+    pub prefix_model: bool,
+    /// Whether the tooltip names a set model as `provider/id` rather than
+    /// "Set to id".
+    pub provider_tooltip: bool,
+    /// What the tooltip says when no model is set, such as "Continues on
+    /// the session's own model"; with none it only offers to switch.
+    pub unset_tooltip: Option<&'static str>,
+    /// What the model picker's messages call the list it shows ("isn't
+    /// available in the work profile").
+    pub picker_scope: SharedString,
+    /// Whether the thinking setting shows only once a model is set.
+    pub thinking_needs_model: bool,
+    /// The thinking menu's heading, such as "Effort".
+    pub thinking_heading: &'static str,
+    /// The setting in tooltips and errors, such as "Thinking level".
+    pub thinking_noun: &'static str,
+    /// The tooltip when the model has no setting to change.
+    pub no_thinking: &'static str,
+    /// What the tooltip says when the agent picks the setting
+    /// ([`State::thinking`] is none); with none it names the setting like
+    /// any other.
+    pub auto_tooltip: Option<&'static str>,
+    /// A model listing fewer levels has no setting to change, such as 2 for
+    /// an agent that lists only `off` for a model that doesn't think.
+    pub min_levels: usize,
+}
+
+impl ModelTerms {
+    /// The model, and the model a run used when it has another name; the
+    /// model is what gets cut short when the row is narrow. `state` is none
+    /// until the agent reported one.
+    pub fn label(&self, state: Option<&State>) -> (String, Option<String>) {
+        let prefix = self.prefix;
+        let Some(state) = state else {
+            return (format!("{prefix} …"), None);
+        };
+        match &state.model {
+            None => match &state.running {
+                Some(running) => (format!("{prefix} {running}"), None),
+                None => (format!("{prefix} {}", self.unset), None),
+            },
+            Some(model) => (
+                if self.prefix_model {
+                    format!("{prefix} {}", model.id)
+                } else {
+                    model.id.clone()
+                },
+                state
+                    .running
+                    .as_ref()
+                    .filter(|running| **running != model.id)
+                    .cloned(),
+            ),
+        }
+    }
+
+    /// The model label's tooltip.
+    pub fn tooltip(&self, state: Option<&State>) -> String {
+        let Some(state) = state else {
+            return "Click to switch the model".into();
+        };
+        let chosen = match &state.model {
+            Some(model) if self.provider_tooltip => model.to_string(),
+            Some(model) => format!("Set to {}", model.id),
+            None => match self.unset_tooltip {
+                Some(unset) => unset.into(),
+                None => return "Click to switch the model".into(),
+            },
+        };
+        let ran = match &state.running {
+            Some(running) => format!("; its last run used {running}"),
+            None => String::new(),
+        };
+        format!("{chosen}{ran}. Click to switch the model.")
+    }
+
+    /// The thinking setting as the footer shows it, after the model; none
+    /// before the agent reported a state that has one. `default_thinking` is
+    /// the agent's [`Capabilities`](draftmux_agent::Capabilities) flag.
+    pub fn thinking(&self, state: Option<&State>, default_thinking: bool) -> Option<String> {
+        let state = state?;
+        if self.thinking_needs_model && state.model.is_none() {
+            return None;
+        }
+        state
+            .thinking
+            .clone()
+            .or_else(|| default_thinking.then(|| AUTO.to_owned()))
+    }
+
+    /// Whether the model takes a thinking setting but the one shown, from
+    /// the `levels` it lists. Unknown counts as changeable, so a click
+    /// reads the levels.
+    pub fn changeable(&self, levels: Option<&[String]>) -> bool {
+        levels.is_none_or(|levels| levels.len() >= self.min_levels)
+    }
+
+    /// The tooltip of the thinking setting the footer shows as `thinking`.
+    pub fn thinking_tooltip(
+        &self,
+        state: Option<&State>,
+        levels: Option<&[String]>,
+        thinking: &str,
+    ) -> String {
+        if !self.changeable(levels) {
+            return self.no_thinking.into();
+        }
+        let auto = state.is_some_and(|state| state.thinking.is_none());
+        match self.auto_tooltip {
+            Some(auto_tooltip) if auto => {
+                format!("{auto_tooltip} Click to change it for this draft.")
+            }
+            _ => format!(
+                "{} {thinking}. Click to change it for this draft.",
+                self.thinking_noun
+            ),
+        }
+    }
+
+    /// What a failed thinking switch's error starts with.
+    pub fn thinking_error(&self) -> String {
+        format!("Couldn’t change the {}", self.thinking_noun.to_lowercase())
+    }
 }
 
 pub struct ChatModel {
     agent: Arc<dyn Agent>,
-    backend: Backend,
+    terms: ModelTerms,
     state: Option<State>,
     picker: Option<(Entity<ModelPicker>, Subscription)>,
     /// The composer, focused again when the picker closes.
@@ -61,10 +180,10 @@ pub struct ChatModel {
 }
 
 impl ChatModel {
-    pub fn new(agent: Arc<dyn Agent>, backend: Backend, composer: FocusHandle) -> Self {
+    pub fn new(agent: Arc<dyn Agent>, terms: ModelTerms, composer: FocusHandle) -> Self {
         Self {
             agent,
-            backend,
+            terms,
             state: None,
             picker: None,
             composer,
@@ -119,17 +238,16 @@ impl ChatModel {
         .detach();
     }
 
-    fn current(&self) -> Option<ModelRef> {
-        let model = self.state.as_ref()?.model.as_ref()?;
-        Some(ModelRef::new(&model.provider, &model.id))
+    fn current(&self) -> Option<&Model> {
+        self.state.as_ref()?.model.as_ref()
     }
 
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.is_some() || self.switching || !self.agent.capabilities().model_switching {
             return;
         }
-        let current = self.current();
-        let profile_name = picker_scope(&self.backend);
+        let current = self.current().cloned();
+        let profile_name = self.terms.picker_scope.clone();
         let picker = cx.new(|cx| {
             let mut picker = ModelPicker::new(profile_name, ModelList::Loading, cx);
             picker.set_current(current, cx);
@@ -151,7 +269,7 @@ impl ChatModel {
     }
 
     /// The draft's own agent lists the models: that is the list a switch
-    /// accepts, including providers from pi's project config.
+    /// accepts, including providers from the project's own config.
     fn load_models(&mut self, cx: &mut Context<Self>) {
         let Some((picker, _)) = &self.picker else {
             return;
@@ -163,12 +281,7 @@ impl ChatModel {
         let models = self.agent.available_models();
         cx.spawn(async move |_, cx| {
             let list = match models.await {
-                Ok(models) => ModelList::Loaded(
-                    models
-                        .iter()
-                        .map(|model| ModelRef::new(&model.provider, &model.id))
-                        .collect(),
-                ),
+                Ok(models) => ModelList::Loaded(models.into()),
                 Err(err) => ModelList::Failed(err.to_string().into()),
             };
             picker
@@ -189,14 +302,11 @@ impl ChatModel {
         cx.notify();
     }
 
-    fn switch(&mut self, model: ModelRef, cx: &mut Context<Self>) {
-        if self.current().as_ref() == Some(&model) {
+    fn switch(&mut self, model: Model, cx: &mut Context<Self>) {
+        if self.current() == Some(&model) {
             return;
         }
-        let switch = self.agent.switch_model(Model {
-            provider: model.provider,
-            id: model.id,
-        });
+        let switch = self.agent.switch_model(model);
         self.apply(switch, "Couldn’t switch model", cx);
     }
 
@@ -226,7 +336,7 @@ impl ChatModel {
             return;
         }
         let set = self.agent.set_thinking(level);
-        let what = thinking_error(&self.backend);
+        let what = self.terms.thinking_error();
         self.apply(set, what, cx);
     }
 
@@ -267,36 +377,6 @@ impl ChatModel {
         cx.notify();
     }
 
-    fn label(&self) -> (SharedString, Option<SharedString>) {
-        let (model, running) = label(&self.backend, self.state.as_ref());
-        (model.into(), running.map(Into::into))
-    }
-
-    fn tooltip(&self) -> SharedString {
-        tooltip(&self.backend, self.state.as_ref()).into()
-    }
-}
-
-impl ChatModel {
-    fn thinking(&self) -> Option<SharedString> {
-        let default_thinking = self.agent.capabilities().default_thinking;
-        thinking(&self.backend, self.state.as_ref(), default_thinking).map(Into::into)
-    }
-
-    fn changeable(&self) -> bool {
-        changeable(&self.backend, self.levels.as_deref())
-    }
-
-    fn thinking_tooltip(&self, thinking: &str) -> SharedString {
-        thinking_tooltip(
-            &self.backend,
-            self.state.as_ref(),
-            self.levels.as_deref(),
-            thinking,
-        )
-        .into()
-    }
-
     fn menu_items(&self) -> Vec<MenuItem<Option<String>>> {
         let current = self.state.as_ref().and_then(|state| state.thinking.clone());
         let item =
@@ -309,7 +389,7 @@ impl ChatModel {
                 heading: false,
             };
         let mut items = vec![MenuItem {
-            label: thinking_heading(&self.backend).into(),
+            label: self.terms.thinking_heading.into(),
             checked: false,
             enabled: false,
             action: None,
@@ -329,178 +409,17 @@ impl ChatModel {
     }
 }
 
-/// The model, and for Claude the model a run used when it has another
-/// name; the model is what gets cut short when the row is narrow. `state`
-/// is none until the agent reported one.
-pub fn label(backend: &Backend, state: Option<&State>) -> (String, Option<String>) {
-    let prefix = match backend {
-        Backend::Pi { .. } => "π",
-        Backend::Claude => "Claude",
-        Backend::Agy => "agy",
-        Backend::Opencode => "OpenCode",
-    };
-    let Some(state) = state else {
-        return (format!("{prefix} …"), None);
-    };
-    match (backend, &state.model) {
-        (Backend::Pi { .. }, None) => ("π no model".into(), None),
-        // The tooltip names the provider.
-        (Backend::Pi { .. }, Some(model)) => (format!("π {}", model.id), None),
-        (Backend::Claude, None) => match &state.running {
-            Some(running) => (format!("Claude {running}"), None),
-            None => ("Claude default model".into(), None),
-        },
-        (Backend::Agy, None) => ("agy default model".into(), None),
-        (Backend::Agy, Some(model)) => (format!("agy {}", model.id), None),
-        (Backend::Claude, Some(model)) => (
-            format!("Claude {}", model.id),
-            state
-                .running
-                .as_ref()
-                .filter(|running| **running != model.id)
-                .cloned(),
-        ),
-        (Backend::Opencode, None) => ("OpenCode default model".into(), None),
-        // The tooltip names the provider.
-        (Backend::Opencode, Some(model)) => (model.id.clone(), None),
-    }
-}
-
-/// The model label's tooltip.
-pub fn tooltip(backend: &Backend, state: Option<&State>) -> String {
-    let Some(state) = state else {
-        return "Click to switch the model".into();
-    };
-    match (backend, &state.model) {
-        (Backend::Pi { .. }, Some(model)) => format!(
-            "{}/{}. Click to switch the model.",
-            model.provider, model.id
-        ),
-        (Backend::Pi { .. } | Backend::Agy | Backend::Opencode, None) => {
-            "Click to switch the model".into()
-        }
-        (Backend::Agy, Some(model)) => format!("Set to {}. Click to switch the model.", model.id),
-        (Backend::Opencode, Some(model)) => format!(
-            "{}/{}. Click to switch the model.",
-            model.provider, model.id
-        ),
-        (Backend::Claude, model) => {
-            let chosen = match model {
-                Some(model) => format!("Set to {}", model.id),
-                None => "Continues on the session's own model".into(),
-            };
-            let ran = match &state.running {
-                Some(running) => format!("; its last run used {running}"),
-                None => String::new(),
-            };
-            format!("{chosen}{ran}. Click to switch the model.")
-        }
-    }
-}
-
-/// The thinking setting as the footer shows it, after the model; none
-/// before the agent reported a state with a model. `default_thinking` is
-/// the agent's [`Capabilities`](draftmux_agent::Capabilities) flag.
-pub fn thinking(
-    backend: &Backend,
-    state: Option<&State>,
-    default_thinking: bool,
-) -> Option<String> {
-    let _ = default_thinking;
-    let state = state?;
-    match backend {
-        Backend::Pi { .. } => {
-            state.model.as_ref()?;
-            state.thinking.clone()
-        }
-        Backend::Claude => Some(state.thinking.as_deref().unwrap_or(AUTO).to_owned()),
-        Backend::Agy => state.thinking.clone(),
-        Backend::Opencode => {
-            state.model.as_ref()?;
-            Some(state.thinking.as_deref().unwrap_or(AUTO).to_owned())
-        }
-    }
-}
-
-/// Whether the model takes a thinking setting but the one shown, from the
-/// `levels` it lists: pi lists only `off` for a model that doesn't think,
-/// Claude no efforts for a model without them, and opencode no variants.
-/// Unknown counts as changeable, so a click reads the levels.
-pub fn changeable(backend: &Backend, levels: Option<&[String]>) -> bool {
-    levels.is_none_or(|levels| match backend {
-        Backend::Pi { .. } => levels.len() > 1,
-        Backend::Claude | Backend::Agy | Backend::Opencode => !levels.is_empty(),
-    })
-}
-
-/// The tooltip of the thinking setting the footer shows as `thinking`.
-pub fn thinking_tooltip(
-    backend: &Backend,
-    state: Option<&State>,
-    levels: Option<&[String]>,
-    thinking: &str,
-) -> String {
-    let auto = state.is_some_and(|state| state.thinking.is_none());
-    match (backend, changeable(backend, levels)) {
-        (Backend::Pi { .. }, false) => "The model doesn’t think.".into(),
-        (Backend::Claude, false) => "The model has no effort setting.".into(),
-        (Backend::Agy, false) => "The model has no thinking setting.".into(),
-        (Backend::Pi { .. } | Backend::Agy, true) => {
-            format!("Thinking level {thinking}. Click to change it for this draft.")
-        }
-        (Backend::Claude, true) if auto => {
-            "Claude Code picks the effort for the model. Click to change it for this draft.".into()
-        }
-        (Backend::Claude, true) => {
-            format!("Effort {thinking}. Click to change it for this draft.")
-        }
-        (Backend::Opencode, false) => "The model has no variants.".into(),
-        (Backend::Opencode, true) if auto => {
-            "The model's default variant. Click to change it for this draft.".into()
-        }
-        (Backend::Opencode, true) => {
-            format!("Variant {thinking}. Click to change it for this draft.")
-        }
-    }
-}
-
-/// The heading of the thinking menu.
-pub fn thinking_heading(backend: &Backend) -> &'static str {
-    match backend {
-        Backend::Pi { .. } | Backend::Agy => "Thinking",
-        Backend::Claude => "Effort",
-        Backend::Opencode => "Variant",
-    }
-}
-
-/// What a failed thinking switch's error starts with.
-pub fn thinking_error(backend: &Backend) -> String {
-    match backend {
-        Backend::Pi { .. } | Backend::Agy => "Couldn’t change the thinking level",
-        Backend::Claude => "Couldn’t change the effort",
-        Backend::Opencode => "Couldn’t change the variant",
-    }
-    .into()
-}
-
-/// What the model picker's messages call the list it shows.
-pub fn picker_scope(backend: &Backend) -> SharedString {
-    match backend {
-        Backend::Pi { profile_name } => profile_name.clone(),
-        Backend::Claude => "Claude Code".into(),
-        Backend::Agy => "Antigravity".into(),
-        Backend::Opencode => "OpenCode".into(),
-    }
-}
-
 /// What the footer shows when the backend picks the thinking setting.
 const AUTO: &str = "auto";
 
 impl Render for ChatModel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
-        let (model, running) = self.label();
-        let thinking = self.thinking();
+        let state = self.state.as_ref();
+        let (model, running) = self.terms.label(state);
+        let thinking = self
+            .terms
+            .thinking(state, self.agent.capabilities().default_thinking);
         let menu_open = self.menu && self.levels.is_some();
         div()
             .relative()
@@ -516,7 +435,7 @@ impl Render for ChatModel {
                     .min_w_0()
                     .flex()
                     .cursor_pointer()
-                    .tooltip(draftmux_ui::tooltip::text(self.tooltip()))
+                    .tooltip(draftmux_ui::tooltip::text(self.terms.tooltip(state)))
                     .when(self.switching, |label| label.opacity(0.5))
                     .when(!self.switching, |label| {
                         label.active(|style| style.opacity(0.8))
@@ -542,8 +461,9 @@ impl Render for ChatModel {
                     ),
             )
             .when_some(thinking, |row, thinking| {
-                let changeable = self.changeable();
-                let tooltip = self.thinking_tooltip(&thinking);
+                let levels = self.levels.as_deref();
+                let changeable = self.terms.changeable(levels);
+                let tooltip = self.terms.thinking_tooltip(state, levels, &thinking);
                 row.child(div().flex_none().ml(px(-4.)).mr(px(-6.)).child("·"))
                     .child(
                         div()
@@ -634,118 +554,5 @@ impl Render for ChatModel {
                         .child(picker.clone()),
                 ))
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::AgentKind;
-    use std::fmt::Write as _;
-
-    fn state(model: Option<&str>, running: Option<&str>, thinking: Option<&str>) -> State {
-        State {
-            model: model.map(|id| Model {
-                provider: "prov".into(),
-                id: id.into(),
-            }),
-            thinking: thinking.map(Into::into),
-            running: running.map(Into::into),
-        }
-    }
-
-    /// Everything the model control shows for one agent, one line per
-    /// state and thinking-level list. Only Claude reports a model a run
-    /// used (`State::running`), so the other agents' states have none.
-    fn snapshot(
-        backend: &Backend,
-        kind: AgentKind,
-        default_thinking: bool,
-        reports_running: bool,
-    ) -> String {
-        let mut out = String::new();
-        let (icon, size) = kind.icon();
-        writeln!(
-            out,
-            "header {:?} {:?} {icon} {size}",
-            kind.title(),
-            kind.short_name()
-        )
-        .unwrap();
-        writeln!(
-            out,
-            "picker {:?} heading {:?} error {:?}",
-            picker_scope(backend),
-            thinking_heading(backend),
-            thinking_error(backend)
-        )
-        .unwrap();
-        let states = [
-            None,
-            Some(state(None, None, None)),
-            Some(state(None, Some("run-1"), Some("high"))),
-            Some(state(Some("m-1"), None, None)),
-            Some(state(Some("m-1"), Some("m-1"), Some("high"))),
-            Some(state(Some("m-1"), Some("run-1"), Some("off"))),
-        ];
-        let states = states.map(|state| {
-            state.map(|mut state| {
-                if !reports_running {
-                    state.running = None;
-                }
-                state
-            })
-        });
-        let off = ["off".to_owned()];
-        let two = ["off".to_owned(), "low".to_owned()];
-        let lists: [Option<&[String]>; 4] = [None, Some(&[]), Some(&off), Some(&two)];
-        for state in &states {
-            let state = state.as_ref();
-            writeln!(
-                out,
-                "{:?}: label {:?} tooltip {:?}",
-                state.map(|s| (s.model.as_ref().map(|m| &m.id), &s.running, &s.thinking)),
-                label(backend, state),
-                tooltip(backend, state),
-            )
-            .unwrap();
-            let Some(shown) = thinking(backend, state, default_thinking) else {
-                writeln!(out, "  thinking hidden").unwrap();
-                continue;
-            };
-            for levels in lists {
-                writeln!(
-                    out,
-                    "  thinking {shown:?} levels {levels:?}: changeable {} tooltip {:?}",
-                    changeable(backend, levels),
-                    thinking_tooltip(backend, state, levels, &shown),
-                )
-                .unwrap();
-            }
-        }
-        out
-    }
-
-    #[test]
-    fn pinned_text() {
-        let out = [
-            snapshot(
-                &Backend::Pi {
-                    profile_name: "work".into(),
-                },
-                AgentKind::Pi,
-                false,
-                false,
-            ),
-            snapshot(&Backend::Claude, AgentKind::Claude, true, true),
-            snapshot(&Backend::Agy, AgentKind::Agy, false, false),
-            snapshot(&Backend::Opencode, AgentKind::Opencode, true, false),
-        ]
-        .join("\n");
-        let pinned = include_str!("chat_model_pinned.txt");
-        if out != pinned {
-            println!("<<<{out}>>>");
-        }
-        assert!(out == pinned, "the model control's text changed");
     }
 }

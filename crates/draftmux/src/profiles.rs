@@ -7,33 +7,16 @@
 //! Profiles are detected again when `profiles.json` changes.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use draftmux_chat_ui::model_picker::ModelList;
 use draftmux_pi_profiles::{
-    AddedProfiles, Availability, Defaults, ModelRef, Profile, availability, detect, list_models,
+    AddedProfiles, Availability, Defaults, Profile, availability, detect, list_models,
 };
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use shell_env::ShellEnv;
 
 use draftmux_ui::file_watch::{WatchedFile, every_poll};
-
-/// A profile's models as far as they are known.
-#[derive(Debug, Clone)]
-pub enum ModelList {
-    Loading,
-    Loaded(Arc<[ModelRef]>),
-    Failed(SharedString),
-}
-
-impl ModelList {
-    pub fn loaded(&self) -> Option<&[ModelRef]> {
-        match self {
-            ModelList::Loaded(models) => Some(models),
-            _ => None,
-        }
-    }
-}
 
 pub struct ProfileEntry {
     pub profile: Profile,

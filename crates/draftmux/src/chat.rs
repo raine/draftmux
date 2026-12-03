@@ -30,9 +30,8 @@ use draftmux_agent::draft::DraftContext;
 use draftmux_agent::quote::{self, Quote};
 use draftmux_agent::transcript::Item;
 use draftmux_agent::{Agent, Content, Event, Events, content_text};
-use draftmux_chat_ui::profiles::ProfileCatalog;
 use draftmux_chat_ui::{
-    COMPOSER_RADIUS, Chat, ChatHost, StartedAgent, SwitchOffer, chat_model, close_button,
+    AgentInfo, COMPOSER_RADIUS, Chat, ChatHost, StartedAgent, SwitchOffer, close_button,
     quote_label,
 };
 use draftmux_claude_rpc::{ClaudeAgent, DraftSession};
@@ -41,6 +40,9 @@ use draftmux_storage::{
     AgySession, Backend, ClaudeSession, Draft, OpencodeSession, PiSession, SourceKind, Store,
 };
 use draftmux_ui::assets::QUOTE_ICON;
+
+use crate::agent_info;
+use crate::profiles::ProfileCatalog;
 use draftmux_ui::shadow;
 use draftmux_ui::theme::{self, Palette};
 use editor::{Editor, EditorEvent};
@@ -609,24 +611,16 @@ impl ChatHost for DraftHost {
         let id = id.to_owned();
         cx.spawn(async move |cx| {
             let env = ready.await;
-            let backend = match &draft.meta.backend {
-                Backend::Pi(pi) => {
-                    let dir = &pi.agent_dir;
-                    let profile_name = cx.update(|cx| {
-                        ProfileCatalog::global(cx)
-                            .read(cx)
-                            .entry(dir)
-                            .map(|entry| entry.profile.name.clone())
-                            .unwrap_or_else(|| dir.display().to_string())
-                    });
-                    chat_model::Backend::Pi {
-                        profile_name: profile_name.into(),
-                    }
-                }
-                Backend::Claude(_) => chat_model::Backend::Claude,
-                Backend::Agy(_) => chat_model::Backend::Agy,
-                Backend::Opencode(_) => chat_model::Backend::Opencode,
-            };
+            let model = cx.update(|cx| {
+                agent_info::model_terms(&draft.meta.backend, |dir| {
+                    ProfileCatalog::global(cx)
+                        .read(cx)
+                        .entry(dir)
+                        .map(|entry| entry.profile.name.clone())
+                        .unwrap_or_else(|| dir.display().to_string())
+                        .into()
+                })
+            });
             let (agent, events, records) = match &draft.meta.backend {
                 Backend::Pi(pi) => {
                     let (agent, events) = pi_agent(&draft, pi, &env)?;
@@ -682,20 +676,15 @@ impl ChatHost for DraftHost {
             Ok(StartedAgent {
                 agent,
                 events,
-                backend,
+                model,
                 tasks,
             })
         })
     }
 
-    fn agent_kind(&self, id: &str, _cx: &App) -> draftmux_chat_ui::AgentKind {
-        use draftmux_chat_ui::AgentKind;
-        match self.draft(id).map(|draft| draft.meta.backend.clone()) {
-            Some(Backend::Claude(_)) => AgentKind::Claude,
-            Some(Backend::Agy(_)) => AgentKind::Agy,
-            Some(Backend::Opencode(_)) => AgentKind::Opencode,
-            _ => AgentKind::Pi,
-        }
+    fn agent_info(&self, id: Option<&str>, _cx: &App) -> AgentInfo {
+        let draft = id.and_then(|id| self.draft(id));
+        agent_info::agent_info(draft.as_ref().map(|draft| &draft.meta.backend))
     }
 
     fn working_dir(&self, id: &str, _cx: &App) -> Option<PathBuf> {
@@ -817,7 +806,7 @@ impl ChatHost for DraftHost {
     fn placeholder(&self, id: &str, cx: &App) -> SharedString {
         let quotes = self.quotes.read(cx);
         let count = quotes.quotes(&quotes.shown, cx).len();
-        let agent = self.agent_kind(id, cx).short_name();
+        let agent = self.agent_info(Some(id), cx).short_name;
         match count {
             0 => format!("Ask {agent} to change the draft, or ask about the session…").into(),
             1 => format!("Ask {agent} to change the selection, or ask about it…").into(),

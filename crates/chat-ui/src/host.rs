@@ -21,50 +21,19 @@ use gpui::{AnyElement, App, SharedString, Task, Window};
 
 use crate::chat_model;
 
-/// Which agent CLI a session talks to, for its icon and name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentKind {
-    Claude,
-    Pi,
-    /// Google Antigravity's `agy`.
-    Agy,
-    Opencode,
-}
-
-impl AgentKind {
+/// How the chat names and draws the agent a session talks to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AgentInfo {
     /// The name the chat's own text uses for the agent, such as "Starting
     /// Claude…".
-    pub fn short_name(self) -> &'static str {
-        match self {
-            AgentKind::Claude => "Claude",
-            AgentKind::Pi => "pi",
-            AgentKind::Agy => "Antigravity",
-            AgentKind::Opencode => "opencode",
-        }
-    }
-
+    pub short_name: &'static str,
     /// The name in the chat's header.
-    pub fn title(self) -> &'static str {
-        match self {
-            AgentKind::Claude => "Claude Code",
-            AgentKind::Pi => "Pi",
-            AgentKind::Agy => "Antigravity",
-            AgentKind::Opencode => "OpenCode",
-        }
-    }
-
-    /// The header's icon for the agent and its size in pixels.
-    pub fn icon(self) -> (&'static str, f32) {
-        use draftmux_ui::assets::{ANTIGRAVITY_ICON, CLAUDE_CODE_ICON, OPENCODE_ICON, PI_ICON};
-        match self {
-            // The starburst's thin rays need a little more room than the pi
-            // mark's solid blocks to look the same size.
-            AgentKind::Claude => (CLAUDE_CODE_ICON, 14.),
-            AgentKind::Pi => (PI_ICON, 12.),
-            AgentKind::Opencode => (OPENCODE_ICON, 12.),
-            AgentKind::Agy => (ANTIGRAVITY_ICON, 13.),
-        }
-    }
+    pub title: &'static str,
+    /// The header's icon for the agent, an asset path.
+    pub icon: &'static str,
+    /// The icon's size in pixels, which evens out marks drawn at different
+    /// weights.
+    pub icon_size: f32,
 }
 
 /// A session's agent, as [`ChatHost::start_agent`] started it.
@@ -73,8 +42,8 @@ pub struct StartedAgent {
     /// The agent's events, which the chat applies to the session's
     /// transcript.
     pub events: Events,
-    /// What the model control calls the agent's model list.
-    pub backend: chat_model::Backend,
+    /// How the model control names the agent's model and thinking setting.
+    pub model: chat_model::ModelTerms,
     /// The host's own work for this agent, such as reading a side channel
     /// it reports on. Dropped with the session.
     pub tasks: Vec<Task<()>>,
@@ -95,8 +64,9 @@ pub trait ChatHost: 'static {
     /// the agent and loads its history once it starts.
     fn start_agent(&self, id: &str, cx: &mut App) -> Task<Result<StartedAgent, String>>;
 
-    /// The agent session `id` talks to, known before it starts.
-    fn agent_kind(&self, id: &str, cx: &App) -> AgentKind;
+    /// The agent session `id` talks to, known before it starts; with no
+    /// `id`, the agent the header shows when no session is.
+    fn agent_info(&self, id: Option<&str>, cx: &App) -> AgentInfo;
 
     /// The directory session `id`'s agent works in; tool rows show paths
     /// in it relative to it.

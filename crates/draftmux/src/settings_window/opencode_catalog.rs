@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use draftmux_chat_ui::profiles::ModelList;
+use draftmux_chat_ui::model_picker::ModelList;
 use draftmux_pi_profiles::ModelRef;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use shell_env::ShellEnv;

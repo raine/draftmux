@@ -6,14 +6,15 @@
 //! provider and model ID, ↑/↓ move the highlight, Return picks and Escape
 //! dismisses.
 
-use draftmux_pi_profiles::{Availability, ModelRef, availability};
+use std::sync::Arc;
+
+use draftmux_agent::Model;
 use gpui::{
     Animation, AnimationExt, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
     KeyBinding, KeyDownEvent, MouseButton, ScrollStrategy, SharedString, UniformListScrollHandle,
     Window, actions, div, ease_out_quint, prelude::*, px, uniform_list,
 };
 
-use crate::profiles::ModelList;
 use draftmux_ui::theme;
 
 actions!(model_picker, [Dismiss]);
@@ -32,9 +33,26 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Dismiss, Some(KEY_CONTEXT))]);
 }
 
+/// The models a picker shows, as far as they are known.
+#[derive(Debug, Clone)]
+pub enum ModelList {
+    Loading,
+    Loaded(Arc<[Model]>),
+    Failed(SharedString),
+}
+
+impl ModelList {
+    pub fn loaded(&self) -> Option<&[Model]> {
+        match self {
+            ModelList::Loaded(models) => Some(models),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickerEvent {
-    Picked(ModelRef),
+    Picked(Model),
     Dismissed,
     /// The list failed to load and the user asked to try again.
     Retry,
@@ -44,15 +62,15 @@ pub enum PickerEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
     Provider(SharedString),
-    Model(ModelRef),
+    Model(Model),
 }
 
 /// The models matching `query`, under a heading per provider, sorted by
 /// provider and ID. Each whitespace-separated word of the query must occur,
 /// ignoring case, in `provider/id`.
-pub fn filter_rows(models: &[ModelRef], query: &str) -> Vec<Row> {
+pub fn filter_rows(models: &[Model], query: &str) -> Vec<Row> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    let mut matches: Vec<&ModelRef> = models
+    let mut matches: Vec<&Model> = models
         .iter()
         .filter(|model| {
             let haystack = model.to_string().to_lowercase();
@@ -74,9 +92,9 @@ pub struct ModelPicker {
     focus_handle: FocusHandle,
     models: ModelList,
     /// Checked in the list.
-    current: Option<ModelRef>,
+    current: Option<Model>,
     /// A model a setting names, warned about when the profile lacks it.
-    configured: Option<ModelRef>,
+    configured: Option<Model>,
     profile_name: SharedString,
     query: String,
     rows: Vec<Row>,
@@ -123,13 +141,13 @@ impl ModelPicker {
     }
 
     /// The model to check, and to highlight when the menu opens.
-    pub fn set_current(&mut self, current: Option<ModelRef>, cx: &mut Context<Self>) {
+    pub fn set_current(&mut self, current: Option<Model>, cx: &mut Context<Self>) {
         self.current = current;
         self.refilter();
         cx.notify();
     }
 
-    pub fn set_configured(&mut self, configured: Option<ModelRef>, cx: &mut Context<Self>) {
+    pub fn set_configured(&mut self, configured: Option<Model>, cx: &mut Context<Self>) {
         self.configured = configured;
         cx.notify();
     }
@@ -232,7 +250,11 @@ impl ModelPicker {
     /// The warning for a configured model the profile doesn't have.
     fn warning(&self) -> Option<SharedString> {
         let configured = self.configured.as_ref()?;
-        (availability(self.models.loaded(), configured) == Availability::Missing).then(|| {
+        let missing = self
+            .models
+            .loaded()
+            .is_some_and(|models| !models.contains(configured));
+        missing.then(|| {
             format!(
                 "{} isn’t available in the {} profile",
                 configured.id, self.profile_name
@@ -408,7 +430,7 @@ mod tests {
     use super::*;
 
     /// A catalog the size of a real profile: 120 models over 6 providers.
-    fn catalog() -> Vec<ModelRef> {
+    fn catalog() -> Vec<Model> {
         let providers = [
             "openrouter",
             "anthropic",
@@ -420,7 +442,7 @@ mod tests {
         (0..120)
             .map(|i| {
                 let provider = providers[i % providers.len()];
-                ModelRef::new(provider, format!("model-{i:03}"))
+                Model::new(provider, format!("model-{i:03}"))
             })
             .collect()
     }
@@ -456,16 +478,16 @@ mod tests {
                 "openrouter"
             ]
         );
-        assert_eq!(rows[1], Row::Model(ModelRef::new("anthropic", "model-001")));
+        assert_eq!(rows[1], Row::Model(Model::new("anthropic", "model-001")));
     }
 
     #[test]
     fn every_word_must_match_and_empty_groups_go() {
         let list = [
-            ModelRef::new("anthropic", "claude-opus-5-5"),
-            ModelRef::new("openrouter", "claude-opus-5-5"),
-            ModelRef::new("openrouter", "claude-sonnet-5-5"),
-            ModelRef::new("openai", "gpt-6"),
+            Model::new("anthropic", "claude-opus-5-5"),
+            Model::new("openrouter", "claude-opus-5-5"),
+            Model::new("openrouter", "claude-sonnet-5-5"),
+            Model::new("openai", "gpt-6"),
         ];
         assert_eq!(
             models(&filter_rows(&list, "OPUS")),

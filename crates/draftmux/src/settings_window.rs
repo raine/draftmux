@@ -33,9 +33,9 @@ use gpui::{
 
 use crate::app_settings::AppSettings;
 use crate::assets::{FOLDER_ICON, GEAR_ICON, GLOBE_ICON, PLUS_ICON, SPARK_ICON};
+use crate::profiles::ProfileCatalog;
 use crate::update::{self, Origin, Updater};
-use draftmux_chat_ui::model_picker::{ModelPicker, PickerEvent};
-use draftmux_chat_ui::profiles::{ModelList, ProfileCatalog};
+use draftmux_chat_ui::model_picker::{ModelList, ModelPicker, PickerEvent};
 use draftmux_ui::scrollbar::{ScrollbarState, scrollbar};
 use draftmux_ui::theme::{self, MONO, Palette};
 use menu::*;

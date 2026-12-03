@@ -1555,16 +1555,13 @@ dependencies = [
 name = "draftmux-chat-ui"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "draftmux-agent",
  "draftmux-core",
  "draftmux-markup-view",
- "draftmux-pi-profiles",
  "draftmux-ui",
  "editor",
  "futures",
  "gpui",
- "shell-env",
 ]
 
 [[package]]
@@ -1624,6 +1621,7 @@ name = "draftmux-pi-profiles"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "draftmux-agent",
  "draftmux-process",
  "draftmux-storage",
  "libc",

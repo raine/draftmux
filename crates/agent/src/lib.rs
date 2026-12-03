@@ -178,10 +178,28 @@ pub struct State {
     pub running: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A model as its provider and ID, compared exactly: one model can have
+/// different IDs at different providers.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Model {
     pub provider: String,
     pub id: String,
+}
+
+impl Model {
+    pub fn new(provider: impl Into<String>, id: impl Into<String>) -> Self {
+        Self {
+            provider: provider.into(),
+            id: id.into(),
+        }
+    }
+}
+
+/// `provider/id`.
+impl std::fmt::Display for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.provider, self.id)
+    }
 }
 
 /// What the agent reports, in order.
