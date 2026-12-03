@@ -184,22 +184,24 @@ mod tests {
 
     fn create(store: &Store, title: &str, cwd: &str, minutes: i64) -> Draft {
         let draft = store
-            .create(NewDraft {
-                target: Target::Slack,
-                title: title.to_owned(),
-                source: Some(Source {
-                    kind: SourceKind::Claude,
-                    path: "/s/a.jsonl".into(),
-                    session_id: None,
-                }),
-                cwd: cwd.into(),
-                backend: draftmux_storage::Backend::pi("/tmp/.pi/agent"),
-                note: None,
-                summary: None,
-                settings: Default::default(),
-                text: String::new(),
-                file: None,
-            })
+            .create(
+                NewDraft {
+                    target: Target::Slack,
+                    title: title.to_owned(),
+                    source: Some(Source {
+                        kind: SourceKind::Claude,
+                        path: "/s/a.jsonl".into(),
+                        session_id: None,
+                    }),
+                    cwd: cwd.into(),
+                    note: None,
+                    summary: None,
+                    settings: Default::default(),
+                    text: String::new(),
+                    file: None,
+                },
+                draftmux_storage::Backend::pi("/tmp/.pi/agent"),
+            )
             .unwrap();
         let at = chrono::DateTime::UNIX_EPOCH + chrono::Duration::minutes(minutes);
         store

@@ -586,22 +586,24 @@ mod tests {
     /// Creates a draft with `text`, active `age` ago.
     fn create(store: &Store, text: &str, age: TimeDelta) -> String {
         let draft = store
-            .create(NewDraft {
-                target: Target::Github,
-                title: String::new(),
-                source: Some(Source {
-                    kind: SourceKind::Pi,
-                    path: "/tmp/s.jsonl".into(),
-                    session_id: None,
-                }),
-                cwd: "/tmp".into(),
-                backend: draftmux_storage::Backend::pi("/tmp/.pi/agent"),
-                note: None,
-                summary: None,
-                settings: Default::default(),
-                text: String::new(),
-                file: None,
-            })
+            .create(
+                NewDraft {
+                    target: Target::Github,
+                    title: String::new(),
+                    source: Some(Source {
+                        kind: SourceKind::Pi,
+                        path: "/tmp/s.jsonl".into(),
+                        session_id: None,
+                    }),
+                    cwd: "/tmp".into(),
+                    note: None,
+                    summary: None,
+                    settings: Default::default(),
+                    text: String::new(),
+                    file: None,
+                },
+                draftmux_storage::Backend::pi("/tmp/.pi/agent"),
+            )
             .unwrap();
         store.save_text(&draft.id, text).unwrap();
         store

@@ -49,18 +49,20 @@ mod tests {
 
     fn create(store: &Store) -> String {
         store
-            .create(NewDraft {
-                target: Target::Github,
-                title: "PR".into(),
-                source: None,
-                cwd: "/tmp".into(),
-                backend: draftmux_storage::Backend::pi("/tmp/.pi/agent"),
-                note: None,
-                summary: None,
-                settings: Default::default(),
-                text: String::new(),
-                file: None,
-            })
+            .create(
+                NewDraft {
+                    target: Target::Github,
+                    title: "PR".into(),
+                    source: None,
+                    cwd: "/tmp".into(),
+                    note: None,
+                    summary: None,
+                    settings: Default::default(),
+                    text: String::new(),
+                    file: None,
+                },
+                draftmux_storage::Backend::pi("/tmp/.pi/agent"),
+            )
             .unwrap()
             .id
     }

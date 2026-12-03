@@ -105,22 +105,24 @@ mod tests {
 
     fn create(store: &Store, file: Option<LinkedFile>) -> String {
         store
-            .create(NewDraft {
-                target: Target::GithubFile,
-                title: String::new(),
-                source: Some(Source {
-                    kind: SourceKind::Pi,
-                    path: std::path::absolute("/s/a.jsonl").unwrap(),
-                    session_id: None,
-                }),
-                cwd: "/tmp/repo".into(),
-                backend: Backend::pi("/tmp/.pi/agent"),
-                note: None,
-                summary: None,
-                settings: Default::default(),
-                text: "old\n".into(),
-                file,
-            })
+            .create(
+                NewDraft {
+                    target: Target::GithubFile,
+                    title: String::new(),
+                    source: Some(Source {
+                        kind: SourceKind::Pi,
+                        path: std::path::absolute("/s/a.jsonl").unwrap(),
+                        session_id: None,
+                    }),
+                    cwd: "/tmp/repo".into(),
+                    note: None,
+                    summary: None,
+                    settings: Default::default(),
+                    text: "old\n".into(),
+                    file,
+                },
+                Backend::pi("/tmp/.pi/agent"),
+            )
             .unwrap()
             .id
     }

@@ -1176,8 +1176,8 @@ impl Chrome {
             return;
         };
         let kind = match draft.meta.backend {
-            draftmux_storage::Backend::Claude(_) => edit::AgentKind::Pi,
-            draftmux_storage::Backend::Pi(_) => edit::AgentKind::Claude,
+            draftmux_storage::Backend::Claude(_) => crate::session::AgentKind::Pi,
+            draftmux_storage::Backend::Pi(_) => crate::session::AgentKind::Claude,
             // Antigravity drafts aren't offered a switch.
             draftmux_storage::Backend::Agy(_) => return,
             // Never reached: every opencode draft continues a session.
@@ -1192,7 +1192,7 @@ impl Chrome {
             .settings
             .resolve(&draft.meta.cwd, &home);
         let claude_config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from);
-        let switched = edit::empty_session(
+        let switched = crate::session::empty(
             kind,
             &draft.meta.cwd,
             &draft.session_dir(),
@@ -1204,7 +1204,7 @@ impl Chrome {
             self.session.drafts_mut().set_backend(
                 id,
                 backend,
-                edit::session_settings(kind, &resolved),
+                crate::session::draft_settings(&resolved, kind == crate::session::AgentKind::Pi),
             )
         });
         if let Err(err) = switched {

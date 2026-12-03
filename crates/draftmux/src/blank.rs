@@ -5,9 +5,10 @@
 
 use anyhow::Result;
 use draftmux_settings::Settings;
-use draftmux_storage::{Backend, Draft, NewDraft, Store};
+use draftmux_storage::{Draft, NewDraft, Store};
 
 use crate::edit::{self, Env};
+use crate::session::{self, AgentKind};
 
 /// Creates a blank draft with the settings resolved for the home directory.
 pub fn create(store: &Store, settings: &Settings, env: &Env) -> Result<Draft> {
@@ -19,19 +20,17 @@ pub fn create(store: &Store, settings: &Settings, env: &Env) -> Result<Draft> {
         title: String::new(),
         source: None,
         cwd: home.to_owned(),
-        // Replaced by the session's.
-        backend: Backend::pi(home),
         note: None,
         summary: None,
-        settings: edit::session_settings(kind, &resolved),
+        settings: session::draft_settings(&resolved, kind == AgentKind::Pi),
         text: String::new(),
         file: None,
     };
-    store.create_blank(new, |draft| {
-        edit::empty_session(
+    store.create_blank(new, |dir| {
+        session::empty(
             kind,
             home,
-            &draft.session_dir(),
+            &dir.session_dir(),
             &resolved,
             home,
             env.claude_config_dir,
@@ -44,7 +43,7 @@ mod tests {
     use std::path::Path;
 
     use draftmux_settings::DraftBackend;
-    use draftmux_storage::Target;
+    use draftmux_storage::{Backend, Target};
 
     use super::*;
 

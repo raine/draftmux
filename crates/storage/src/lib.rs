@@ -26,4 +26,4 @@ pub use meta::{
     OpencodeBoundary, OpencodeFork, OpencodeModel, OpencodeSession, PiSession, Source, SourceKind,
     Status, Syntax, Target, is_agy_conversation_id, is_opencode_session_id,
 };
-pub use store::{DATA_DIR_VAR, Draft, NewDraft, Scan, Store, by_activity, data_dir};
+pub use store::{DATA_DIR_VAR, Draft, DraftDir, NewDraft, Scan, Store, by_activity, data_dir};

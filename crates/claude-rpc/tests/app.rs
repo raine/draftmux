@@ -84,22 +84,22 @@ impl App {
                 session_id: None,
             }),
             cwd: self.root(),
-            backend: Backend::Claude(ClaudeSession {
-                session_id: uuid::Uuid::new_v4(),
-                transcript: None,
-                config_dir: Some(self.config()),
-                fork: None,
-                model: None,
-                effort: None,
-                selection_model: None,
-            }),
             note: None,
             summary: None,
             settings: DraftSettings::default(),
             text: text.into(),
             file: None,
         };
-        let draft = self.store.create(new).unwrap();
+        let backend = Backend::Claude(ClaudeSession {
+            session_id: uuid::Uuid::new_v4(),
+            transcript: None,
+            config_dir: Some(self.config()),
+            fork: None,
+            model: None,
+            effort: None,
+            selection_model: None,
+        });
+        let draft = self.store.create(new, backend).unwrap();
         let Backend::Claude(claude) = &draft.meta.backend else {
             unreachable!()
         };

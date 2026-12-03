@@ -1230,18 +1230,20 @@ mod tests {
         let store = Store::new(root.path());
         let draft = |source: Source| {
             store
-                .create(NewDraft {
-                    target: Target::Github,
-                    title: String::new(),
-                    source: Some(source),
-                    cwd: "/tmp/repo".into(),
-                    backend: Backend::Agy(Default::default()),
-                    note: None,
-                    summary: Some("The reviewer is Odile.".into()),
-                    settings: Default::default(),
-                    text: String::new(),
-                    file: None,
-                })
+                .create(
+                    NewDraft {
+                        target: Target::Github,
+                        title: String::new(),
+                        source: Some(source),
+                        cwd: "/tmp/repo".into(),
+                        note: None,
+                        summary: Some("The reviewer is Odile.".into()),
+                        settings: Default::default(),
+                        text: String::new(),
+                        file: None,
+                    },
+                    Backend::Agy(Default::default()),
+                )
                 .unwrap()
         };
         let transcript = std::path::absolute("/s/a.jsonl").unwrap();

@@ -256,24 +256,26 @@ mod tests {
 
     fn create(store: &Store, title: &str, source: &str, text: &str, minutes: i64) -> Draft {
         let draft = store
-            .create(NewDraft {
-                target: Target::Github,
-                title: title.to_owned(),
-                source: Some(Source {
-                    kind: SourceKind::Pi,
-                    // As `open` records it: absolute, which on Windows
-                    // adds the current drive.
-                    path: std::path::absolute(source).unwrap(),
-                    session_id: None,
-                }),
-                cwd: "/tmp/repo".into(),
-                backend: draftmux_storage::Backend::pi("/tmp/.pi/agent"),
-                note: None,
-                summary: None,
-                settings: Default::default(),
-                text: String::new(),
-                file: None,
-            })
+            .create(
+                NewDraft {
+                    target: Target::Github,
+                    title: title.to_owned(),
+                    source: Some(Source {
+                        kind: SourceKind::Pi,
+                        // As `open` records it: absolute, which on Windows
+                        // adds the current drive.
+                        path: std::path::absolute(source).unwrap(),
+                        session_id: None,
+                    }),
+                    cwd: "/tmp/repo".into(),
+                    note: None,
+                    summary: None,
+                    settings: Default::default(),
+                    text: String::new(),
+                    file: None,
+                },
+                draftmux_storage::Backend::pi("/tmp/.pi/agent"),
+            )
             .unwrap();
         store.save_text(&draft.id, text).unwrap();
         let at = chrono::DateTime::UNIX_EPOCH + chrono::Duration::minutes(minutes);
@@ -547,25 +549,25 @@ mod tests {
         let store = Store::new(root.path());
         let opencode = |session: &str, text: &str| {
             let draft = store
-                .create(NewDraft {
-                    target: Target::Github,
-                    title: String::new(),
-                    source: Some(Source::opencode(session)),
-                    cwd: "/tmp/repo".into(),
-                    backend: draftmux_storage::Backend::Opencode(
-                        draftmux_storage::OpencodeSession {
-                            session_id: format!("{session}fork"),
-                            fork: None,
-                            model: None,
-                            selection_model: None,
-                        },
-                    ),
-                    note: None,
-                    summary: None,
-                    settings: Default::default(),
-                    text: String::new(),
-                    file: None,
-                })
+                .create(
+                    NewDraft {
+                        target: Target::Github,
+                        title: String::new(),
+                        source: Some(Source::opencode(session)),
+                        cwd: "/tmp/repo".into(),
+                        note: None,
+                        summary: None,
+                        settings: Default::default(),
+                        text: String::new(),
+                        file: None,
+                    },
+                    draftmux_storage::Backend::Opencode(draftmux_storage::OpencodeSession {
+                        session_id: format!("{session}fork"),
+                        fork: None,
+                        model: None,
+                        selection_model: None,
+                    }),
+                )
                 .unwrap();
             store.save_text(&draft.id, text).unwrap();
         };
@@ -588,18 +590,20 @@ mod tests {
         let store = Store::new(root.path());
         let new = |source: Source, text: &str| {
             let draft = store
-                .create(NewDraft {
-                    target: Target::Github,
-                    title: String::new(),
-                    source: Some(source),
-                    cwd: "/tmp/repo".into(),
-                    backend: draftmux_storage::Backend::Agy(Default::default()),
-                    note: None,
-                    summary: Some("What the message needs.".into()),
-                    settings: Default::default(),
-                    text: String::new(),
-                    file: None,
-                })
+                .create(
+                    NewDraft {
+                        target: Target::Github,
+                        title: String::new(),
+                        source: Some(source),
+                        cwd: "/tmp/repo".into(),
+                        note: None,
+                        summary: Some("What the message needs.".into()),
+                        settings: Default::default(),
+                        text: String::new(),
+                        file: None,
+                    },
+                    draftmux_storage::Backend::Agy(Default::default()),
+                )
                 .unwrap();
             store.save_text(&draft.id, text).unwrap();
         };
@@ -607,18 +611,20 @@ mod tests {
         new(Source::agy("ses_b"), "from agy b");
         let opencode = Source::opencode("ses_b");
         let draft = store
-            .create(NewDraft {
-                target: Target::Github,
-                title: String::new(),
-                source: Some(opencode),
-                cwd: "/tmp/repo".into(),
-                backend: draftmux_storage::Backend::pi("/tmp/.pi/agent"),
-                note: None,
-                summary: None,
-                settings: Default::default(),
-                text: String::new(),
-                file: None,
-            })
+            .create(
+                NewDraft {
+                    target: Target::Github,
+                    title: String::new(),
+                    source: Some(opencode),
+                    cwd: "/tmp/repo".into(),
+                    note: None,
+                    summary: None,
+                    settings: Default::default(),
+                    text: String::new(),
+                    file: None,
+                },
+                draftmux_storage::Backend::pi("/tmp/.pi/agent"),
+            )
             .unwrap();
         store.save_text(&draft.id, "from opencode b").unwrap();
 

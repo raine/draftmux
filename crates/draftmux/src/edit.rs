@@ -11,11 +11,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use draftmux_settings::{DraftBackend, Resolved, Settings};
-use draftmux_storage::{
-    Backend, ClaudeSession, Draft, DraftSettings, LinkedFile, NewDraft, PiSession, Store, Target,
-};
+use draftmux_storage::{Draft, LinkedFile, NewDraft, Store, Target};
 
-use crate::{ipc, open, source};
+use crate::session::{self, AgentKind};
+use crate::{ipc, open};
 
 /// Opens `file` in the app, creating its draft if needed.
 pub fn main(file: &Path) -> Result<u8> {
@@ -98,32 +97,22 @@ fn create(store: &Store, settings: &Settings, path: PathBuf, env: &Env) -> Resul
         title,
         source: None,
         cwd: cwd.clone(),
-        // Replaced by the session's.
-        backend: Backend::pi(env.home),
         note: None,
         summary: None,
-        settings: session_settings(kind, &resolved),
+        settings: session::draft_settings(&resolved, kind == AgentKind::Pi),
         file: Some(LinkedFile::new(&path, text.as_bytes())),
         text,
     };
-    store.create_with_session(new, |draft| {
-        empty_session(
+    store.create_with_session(new, |dir| {
+        session::empty(
             kind,
             &cwd,
-            &draft.session_dir(),
+            &dir.session_dir(),
             &resolved,
             env.home,
             env.claude_config_dir,
         )
     })
-}
-
-/// The agent a new, empty session runs on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentKind {
-    Pi,
-    Claude,
-    Agy,
 }
 
 /// The agent a new draft without a source session runs on: pi when the
@@ -138,62 +127,10 @@ pub fn agent_kind(resolved: &Resolved, env: &Env) -> AgentKind {
     }
 }
 
-/// The draft settings to keep with a new session on `kind`.
-pub fn session_settings(kind: AgentKind, resolved: &Resolved) -> DraftSettings {
-    let mut settings = resolved.draft_settings();
-    if kind != AgentKind::Pi {
-        // Pi's; the other agents keep their own.
-        settings.selection_model = None;
-    }
-    settings
-}
-
-/// A new, empty session on `kind` in `cwd`, with the settings `resolved`
-/// for it. A pi session's file is written into `session_dir`; a Claude Code
-/// session is created when it first runs. `claude_config_dir` is the
-/// caller's `CLAUDE_CONFIG_DIR`.
-pub fn empty_session(
-    kind: AgentKind,
-    cwd: &Path,
-    session_dir: &Path,
-    resolved: &Resolved,
-    home: &Path,
-    claude_config_dir: Option<&Path>,
-) -> Result<Backend> {
-    match kind {
-        AgentKind::Agy => Ok(Backend::Agy(draftmux_storage::AgySession::default())),
-        AgentKind::Claude => Ok(Backend::Claude(ClaudeSession {
-            session_id: uuid::Uuid::new_v4(),
-            transcript: None,
-            // Unset is `~/.claude`, where a login kept in the keychain is
-            // found.
-            config_dir: claude_config_dir
-                .filter(|dir| dir.is_absolute() && *dir != home.join(".claude"))
-                .map(Path::to_path_buf),
-            fork: None,
-            model: resolved.claude_drafting_model.value.model().cloned(),
-            effort: None,
-            selection_model: resolved.claude_selection_model.value.model().cloned(),
-        })),
-        AgentKind::Pi => {
-            let agent_dir = source::settings_profile(resolved.profile.value.as_deref(), home);
-            // Without an override the session names no model and pi uses
-            // the profile's default.
-            let model = match resolved.model_override() {
-                Some(model) => open::model_selection(model),
-                None => claude_convert::ModelSelection::default(),
-            };
-            let file = claude_convert::empty(cwd, &model).write_into(session_dir)?;
-            Ok(Backend::Pi(PiSession {
-                agent_dir,
-                session_file: Some(file),
-            }))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use draftmux_storage::Backend;
+
     use super::*;
 
     fn no_claude() -> Result<(), String> {

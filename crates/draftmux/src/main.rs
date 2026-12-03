@@ -35,6 +35,7 @@ mod sample;
 mod save;
 mod selection;
 mod selection_popover;
+mod session;
 mod settings_window;
 mod show;
 mod single_window;
