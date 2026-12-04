@@ -1366,6 +1366,18 @@ impl Chat {
                     )
                     .when_some(switch, |agent, switch| {
                         agent
+                            // A dropdown's chevron, as the model chip's
+                            // thinking control has, says the name opens a menu.
+                            .child(
+                                svg()
+                                    .path(CHEVRON_ICON)
+                                    .size(px(8.))
+                                    .ml(px(-3.))
+                                    .flex_none()
+                                    .text_color(palette.muted)
+                                    .when(busy, |chevron| chevron.opacity(0.5))
+                                    .with_transformation(Transformation::rotate(percentage(0.25))),
+                            )
                             .relative()
                             .ml(px(-4.))
                             .mr(px(-4.))
