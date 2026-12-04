@@ -205,6 +205,8 @@ pub struct Chrome {
     autosave: Task<()>,
     /// Creates a blank draft once its agent is chosen.
     new_draft: Task<()>,
+    /// Moves a draft to the new session it starts on another agent.
+    switch_agent: Task<()>,
     _clock: Task<()>,
     _watch_draft: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -695,6 +697,7 @@ impl Chrome {
             scrollbars: Default::default(),
             autosave: Task::ready(()),
             new_draft: Task::ready(()),
+            switch_agent: Task::ready(()),
             _clock: clock,
             _watch_draft: watch_draft,
             _subscriptions: subscriptions,
@@ -1152,7 +1155,7 @@ impl Chrome {
                 self.selection
                     .update(cx, |selection, _| selection.refresh_draft(draft));
             }
-            ChatEvent::SwitchAgent { id } => self.switch_agent(id, cx),
+            ChatEvent::SwitchAgent { id, to } => self.switch_agent(id, *to, cx),
             ChatEvent::Running { id, running } => {
                 self.session.agent_running(id, *running);
                 if self.session.drafts().current_id() != Some(id.as_str()) {
@@ -1165,9 +1168,11 @@ impl Chrome {
     }
 
     /// Moves draft `id`, which continues no session, to a new, empty
-    /// session on the other agent, with the settings for its directory, and
-    /// restarts its chat there.
-    fn switch_agent(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// session on the agent `to`, with the settings for its directory, and
+    /// restarts its chat there. The session is made off the UI thread, as
+    /// opencode's server creates it; the draft moves only if it is still
+    /// selected and on the agent it was on.
+    fn switch_agent(&mut self, id: &str, to: crate::session::AgentKind, cx: &mut Context<Self>) {
         let Some(draft) = self
             .session
             .drafts()
@@ -1177,49 +1182,58 @@ impl Chrome {
         else {
             return;
         };
-        let kind = match draft.meta.backend {
-            draftmux_storage::Backend::Claude(_) => crate::session::AgentKind::Pi,
-            draftmux_storage::Backend::Pi(_) => crate::session::AgentKind::Claude,
-            // Antigravity drafts aren't offered a switch.
-            draftmux_storage::Backend::Agy(_) => return,
-            // Never reached: every opencode draft continues a session.
-            draftmux_storage::Backend::Opencode(_) => return,
-        };
+        if crate::session::AgentKind::of(&draft.meta.backend) == to {
+            return;
+        }
         let Some(home) = std::env::home_dir() else {
             self.show_error("Couldn't switch agents: no home directory", cx);
             return;
         };
-        let resolved = crate::app_settings::AppSettings::global(cx)
-            .read(cx)
-            .settings
-            .resolve(&draft.meta.cwd, &home);
-        let claude_config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from);
-        let switched = crate::session::empty(
-            kind,
-            &draft.meta.cwd,
-            &draft.session_dir(),
-            &resolved,
-            &home,
-            claude_config_dir.as_deref(),
-        )
-        .and_then(|backend| {
-            self.session.drafts_mut().set_backend(
-                id,
-                backend,
-                crate::session::draft_settings(&resolved, kind == crate::session::AgentKind::Pi),
-            )
+        let switch = crate::switch::Switch {
+            to,
+            resolved: AppSettings::global(cx)
+                .read(cx)
+                .settings
+                .resolve(&draft.meta.cwd, &home),
+            cwd: draft.meta.cwd.clone(),
+            session_dir: draft.session_dir(),
+            home,
+            claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from),
+        };
+        let ready = shell_env::ShellEnv::ready(cx);
+        self.switch_agent = cx.spawn(async move |this, cx| {
+            let env = ready.await;
+            let session = cx
+                .background_executor()
+                .spawn(async move { switch.session(|| crate::open::Opencode::find(&env)) })
+                .await;
+            this.update(cx, |this, cx| {
+                let unchanged = this.session.drafts().current().is_some_and(|current| {
+                    current.id == draft.id && current.meta.backend == draft.meta.backend
+                });
+                if !unchanged {
+                    return;
+                }
+                let switched = session.and_then(|(backend, settings)| {
+                    this.session
+                        .drafts_mut()
+                        .set_backend(&draft.id, backend, settings)
+                });
+                if let Err(err) = switched {
+                    this.show_error(format!("Couldn't switch agents: {err:#}"), cx);
+                    return;
+                }
+                let draft = this.session.drafts().current().cloned();
+                if let Some(draft) = &draft {
+                    this.chat.update(cx, |chat, cx| chat.restart(draft, cx));
+                }
+                // Selection calls use the draft's agent.
+                this.selection
+                    .update(cx, |selection, _| selection.refresh_draft(draft));
+                cx.notify();
+            })
+            .ok();
         });
-        if let Err(err) = switched {
-            self.show_error(format!("Couldn't switch agents: {err:#}"), cx);
-            return;
-        }
-        let draft = self.session.drafts().current().cloned();
-        if let Some(draft) = &draft {
-            self.chat.update(cx, |chat, cx| chat.restart(draft, cx));
-        }
-        // Selection calls use the draft's agent.
-        self.selection
-            .update(cx, |selection, _| selection.refresh_draft(draft));
     }
 
     /// Shows what the selected draft's agent is doing: the editor is

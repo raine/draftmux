@@ -49,13 +49,25 @@ pub struct StartedAgent {
     pub tasks: Vec<Task<()>>,
 }
 
-/// An offer to move a session to another agent, shown on the header's
-/// agent name.
+/// An offer to move a session to another agent: the header's agent name
+/// opens a menu of the agents it can move to.
 pub struct SwitchOffer {
-    /// The agent name's tooltip, such as "Switch to Pi".
+    /// The agent name's tooltip, such as "Switch agent".
     pub tooltip: SharedString,
-    /// The question asked before leaving a conversation behind, and its
-    /// detail.
+    /// The menu's agents, in order; never empty.
+    pub targets: Vec<SwitchTarget>,
+}
+
+/// An agent a session can move to, a row in [`SwitchOffer`]'s menu.
+#[derive(Clone)]
+pub struct SwitchTarget {
+    /// The host's name for the agent, which
+    /// [`ChatEvent::SwitchAgent`](crate::ChatEvent::SwitchAgent) passes back.
+    pub key: SharedString,
+    /// The menu row's label, such as "Claude Code".
+    pub label: SharedString,
+    /// The question asked before leaving a conversation behind for this
+    /// agent, and its detail.
     pub confirm: (String, String),
 }
 
@@ -83,7 +95,7 @@ pub trait ChatHost: 'static {
         None
     }
 
-    /// Whether session `id` can move to another agent. Accepting emits
+    /// The agents session `id` can move to, if any. Picking one emits
     /// [`ChatEvent::SwitchAgent`](crate::ChatEvent::SwitchAgent).
     fn switch_offer(&self, _id: &str, _cx: &App) -> Option<SwitchOffer> {
         None

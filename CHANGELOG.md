@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New: A blank draft or a file opened for editing can switch to any agent
+  Draftmux can run: pi, Claude Code, Antigravity or OpenCode. Click the agent
+  name above the chat and pick one from the menu.
 - New: Draft on Google Antigravity's `agy` by setting Backend to Antigravity in
   Settings or passing `--backend agy`. Antigravity drafts start from a summary
   hand-off, edit only the draft, and support the model and thinking picker,

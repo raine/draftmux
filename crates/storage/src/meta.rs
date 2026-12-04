@@ -62,9 +62,9 @@ impl Meta {
 
     /// Whether the draft's agent was ever sent a prompt, as far as its
     /// session shows: a pi session file with a message, a Claude Code or
-    /// Antigravity session with a transcript, or any opencode session, which
-    /// is created from its source's history or summary. A pi session file
-    /// that can't be read counts as started.
+    /// Antigravity session with a transcript, or any opencode session, whose
+    /// messages are in opencode's database, which Draftmux doesn't read. A
+    /// pi session file that can't be read counts as started.
     pub fn chat_started(&self) -> bool {
         match &self.backend {
             Backend::Pi(pi) => pi.session_file.as_ref().is_some_and(|file| {
@@ -202,8 +202,9 @@ impl Meta {
         {
             return Err("an opencode model lacks its provider or ID".into());
         }
-        // An opencode draft forks or summarizes an opencode session, or
-        // summarizes an Antigravity conversation.
+        // An opencode draft forks or summarizes an opencode session,
+        // summarizes an Antigravity conversation, or starts empty without
+        // a source.
         match self.source.as_ref().map(|source| source.kind) {
             Some(SourceKind::Opencode) | None => Ok(()),
             Some(SourceKind::Agy) if opencode.fork.is_none() => Ok(()),

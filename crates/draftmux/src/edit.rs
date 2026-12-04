@@ -111,6 +111,7 @@ fn create(store: &Store, settings: &Settings, path: PathBuf, env: &Env) -> Resul
             &resolved,
             env.home,
             env.claude_config_dir,
+            None,
         )
     })
 }

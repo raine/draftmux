@@ -10,11 +10,18 @@ use draftmux_storage::Backend;
 use draftmux_ui::assets::{ANTIGRAVITY_ICON, CLAUDE_CODE_ICON, OPENCODE_ICON, PI_ICON};
 use gpui::SharedString;
 
+use crate::session::AgentKind;
+
 /// The chat's names and icon for `backend`'s agent; pi's with none, as the
 /// header shows when no draft is.
 pub(crate) fn agent_info(backend: Option<&Backend>) -> AgentInfo {
-    match backend {
-        None | Some(Backend::Pi(_)) => AgentInfo {
+    kind_info(backend.map_or(AgentKind::Pi, AgentKind::of))
+}
+
+/// The chat's names and icon for the agent `kind`.
+pub(crate) fn kind_info(kind: AgentKind) -> AgentInfo {
+    match kind {
+        AgentKind::Pi => AgentInfo {
             short_name: "pi",
             title: "Pi",
             icon: PI_ICON,
@@ -22,19 +29,19 @@ pub(crate) fn agent_info(backend: Option<&Backend>) -> AgentInfo {
         },
         // The starburst's thin rays need a little more room than the pi
         // mark's solid blocks to look the same size.
-        Some(Backend::Claude(_)) => AgentInfo {
+        AgentKind::Claude => AgentInfo {
             short_name: "Claude",
             title: "Claude Code",
             icon: CLAUDE_CODE_ICON,
             icon_size: 14.,
         },
-        Some(Backend::Agy(_)) => AgentInfo {
+        AgentKind::Agy => AgentInfo {
             short_name: "Antigravity",
             title: "Antigravity",
             icon: ANTIGRAVITY_ICON,
             icon_size: 13.,
         },
-        Some(Backend::Opencode(_)) => AgentInfo {
+        AgentKind::Opencode => AgentInfo {
             short_name: "opencode",
             title: "OpenCode",
             icon: OPENCODE_ICON,

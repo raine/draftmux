@@ -4,12 +4,15 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use claude_convert::ModelSelection;
 use draftmux_pi_rpc::ModelOverride;
 use draftmux_settings::Resolved;
-use draftmux_storage::{AgySession, Backend, ClaudeSession, DraftSettings, PiSession};
+use draftmux_storage::{
+    AgySession, Backend, ClaudeSession, DraftSettings, OpencodeModel, OpencodeSession, PiSession,
+};
 
+use crate::open::Opencode;
 use crate::source;
 
 /// The agent a new, empty session runs on.
@@ -18,6 +21,51 @@ pub enum AgentKind {
     Pi,
     Claude,
     Agy,
+    Opencode,
+}
+
+impl AgentKind {
+    pub const ALL: [AgentKind; 4] = [
+        AgentKind::Pi,
+        AgentKind::Claude,
+        AgentKind::Agy,
+        AgentKind::Opencode,
+    ];
+
+    /// The agent `backend` runs on.
+    pub fn of(backend: &Backend) -> Self {
+        match backend {
+            Backend::Pi(_) => AgentKind::Pi,
+            Backend::Claude(_) => AgentKind::Claude,
+            Backend::Agy(_) => AgentKind::Agy,
+            Backend::Opencode(_) => AgentKind::Opencode,
+        }
+    }
+
+    /// A stable name for the agent, as `--backend` spells it.
+    pub fn key(self) -> &'static str {
+        match self {
+            AgentKind::Pi => "pi",
+            AgentKind::Claude => "claude",
+            AgentKind::Agy => "agy",
+            AgentKind::Opencode => "opencode",
+        }
+    }
+
+    /// The agent [`key`](Self::key) names.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.key() == key)
+    }
+
+    /// The agent's name in a sentence.
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentKind::Pi => "pi",
+            AgentKind::Claude => "Claude Code",
+            AgentKind::Agy => "Antigravity",
+            AgentKind::Opencode => "OpenCode",
+        }
+    }
 }
 
 /// The draft settings `resolved` gives a new session, on pi when `on_pi`.
@@ -96,9 +144,39 @@ pub fn model_selection(model: ModelOverride) -> ModelSelection {
     }
 }
 
+/// A new opencode session in `cwd`, archived so that opencode's session
+/// lists leave it out, on the `drafting` model, else `fallback`, else
+/// opencode's default. Blocks while it runs opencode's server.
+pub fn opencode(
+    opencode: &Opencode,
+    cwd: &Path,
+    drafting: Option<OpencodeModel>,
+    fallback: Option<draftmux_opencode_rpc::ModelRef>,
+    selection_model: Option<OpencodeModel>,
+) -> Result<Backend, draftmux_opencode_rpc::Error> {
+    let model = drafting
+        .as_ref()
+        .map(crate::opencode::model_ref)
+        .or(fallback);
+    let session = draftmux_opencode_rpc::create_session(
+        &opencode.command(cwd),
+        cwd,
+        model.as_ref(),
+        true,
+        crate::open::FORK_TIMEOUT,
+    )?;
+    Ok(Backend::Opencode(OpencodeSession {
+        session_id: session,
+        fork: None,
+        model: drafting,
+        selection_model,
+    }))
+}
+
 /// A new, empty session on `kind` in `cwd`, with the settings `resolved`
 /// for it. A pi session's file is written into `session_dir`; a Claude Code
-/// session is created when it first runs. `claude_config_dir` is the
+/// session is created when it first runs; an opencode session is created
+/// now on `opencode`, which fails without one. `claude_config_dir` is the
 /// caller's `CLAUDE_CONFIG_DIR`.
 pub fn empty(
     kind: AgentKind,
@@ -107,8 +185,20 @@ pub fn empty(
     resolved: &Resolved,
     home: &Path,
     claude_config_dir: Option<&Path>,
+    opencode: Option<&Opencode>,
 ) -> Result<Backend> {
     match kind {
+        AgentKind::Opencode => {
+            let opencode = opencode.ok_or_else(|| anyhow!("opencode 2 isn't available"))?;
+            self::opencode(
+                opencode,
+                cwd,
+                resolved.opencode_drafting_model.value.model().cloned(),
+                None,
+                resolved.opencode_selection_model.value.model().cloned(),
+            )
+            .map_err(|err| anyhow!("starting an opencode session: {err}"))
+        }
         AgentKind::Agy => Ok(Backend::Agy(AgySession::default())),
         AgentKind::Claude => {
             let config_dir = self::claude_config_dir(None, home, claude_config_dir);

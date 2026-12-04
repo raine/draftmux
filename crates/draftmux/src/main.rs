@@ -41,6 +41,7 @@ mod single_window;
 mod skill;
 mod source;
 mod source_map;
+mod switch;
 mod update;
 
 use std::io::{self, Write};

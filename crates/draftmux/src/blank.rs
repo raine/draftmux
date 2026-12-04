@@ -34,6 +34,7 @@ pub fn create(store: &Store, settings: &Settings, env: &Env) -> Result<Draft> {
             &resolved,
             home,
             env.claude_config_dir,
+            None,
         )
     })
 }

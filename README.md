@@ -136,6 +136,11 @@ ask the skill (`/draftmux PR description, on pi`) or pass `--backend pi`,
 `--backend claude` or `--backend agy` to `draftmux open`. A draft stays on the
 agent it was created with. opencode sessions always continue on opencode.
 
+A blank draft or a file opened for editing has no session to continue, so it
+can move to another agent: click the agent name above the chat and pick pi,
+Claude Code, Antigravity or OpenCode, whichever Draftmux can run. The new agent
+starts a new conversation, and the draft's text stays as it is.
+
 To draft on Antigravity, set Backend to Antigravity in Settings or pass
 `--backend agy`. An Antigravity draft always starts from a summary hand-off.
 
@@ -219,8 +224,9 @@ opencode included.
   the session on that model, deleted afterwards.
 - Compacting uses opencode's own summary, so Draftmux's compaction instructions
   don't apply.
-- A summary hand-off starts a new session on the drafting model, else the
-  source session's. Its agent can read files but not the original
+- A summary hand-off, or a draft switched to opencode, starts a new archived
+  session on the drafting model, else the source session's or opencode's
+  default. A summary hand-off's agent can read files but not the original
   conversation.
 
 ## Configuration

@@ -1,8 +1,9 @@
 //! The chat column for drafts: [`draftmux_chat_ui::Chat`] on the selected
 //! draft's conversation with its agent, which is started from the draft's
-//! descriptor (pi, Claude Code or Antigravity). The chat reports to its owner through
-//! [`ChatEvent`]: the owner saves the draft before a prompt, reloads it
-//! after the agent writes it, and locks the editor while the agent runs.
+//! descriptor (pi, Claude Code, Antigravity or opencode). The chat reports
+//! to its owner through [`ChatEvent`]: the owner saves the draft before a
+//! prompt, reloads it after the agent writes it, and locks the editor while
+//! the agent runs.
 //!
 //! A non-empty selection in the draft editor is attached to the next
 //! message: a chip in the composer's footer counts the quotes and lists
@@ -31,8 +32,8 @@ use draftmux_agent::quote::{self, Quote};
 use draftmux_agent::transcript::Item;
 use draftmux_agent::{Agent, Content, Event, Events, content_text};
 use draftmux_chat_ui::{
-    AgentInfo, COMPOSER_RADIUS, Chat, ChatHost, StartedAgent, SwitchOffer, close_button,
-    quote_label,
+    AgentInfo, COMPOSER_RADIUS, Chat, ChatHost, StartedAgent, SwitchOffer, SwitchTarget,
+    close_button, quote_label,
 };
 use draftmux_claude_rpc::{ClaudeAgent, DraftSession};
 use draftmux_pi_rpc::{DraftExtension, LaunchSpec, PiAgent};
@@ -42,8 +43,11 @@ use draftmux_storage::{
 use draftmux_ui::assets::QUOTE_ICON;
 
 use crate::agent_info;
+use crate::app_settings::AppSettings;
 use crate::opencode::ChatServers;
 use crate::profiles::ProfileCatalog;
+use crate::session::AgentKind;
+use crate::switch;
 use draftmux_ui::shadow;
 use draftmux_ui::theme::{self, Palette};
 use editor::{Editor, EditorEvent};
@@ -120,9 +124,9 @@ pub enum ChatEvent {
     /// Draft `id`'s agent reported something its descriptor must keep. Record it in the draft's `meta.json`.
     Recorded { id: String, record: Record },
     /// The user asked to move draft `id`, which continues no session, to a
-    /// new session on the other agent. Record it, then pass the draft to
+    /// new session on the agent `to`. Record it, then pass the draft to
     /// [`DraftChat::restart`].
-    SwitchAgent { id: String },
+    SwitchAgent { id: String, to: AgentKind },
 }
 
 impl EventEmitter<ChatEvent> for DraftChat {}
@@ -136,11 +140,18 @@ pub fn message(prompt: &str) -> &str {
 /// The drafts whose conversations the chat holds, by id, as last shown.
 type Drafts = Rc<RefCell<HashMap<String, Draft>>>;
 
+/// The agents the app can run for each draft that continues no session, by
+/// id, as last checked when the draft was shown.
+type Available = Rc<RefCell<HashMap<String, Vec<AgentKind>>>>;
+
 pub struct DraftChat {
     chat: Entity<Chat>,
     drafts: Drafts,
     quotes: Entity<Quotes>,
     opencode: ChatServers,
+    available: Available,
+    /// Checks which agents the shown draft can switch to.
+    check_agents: Task<()>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -149,12 +160,14 @@ impl DraftChat {
         let drafts = Drafts::default();
         let quotes = cx.new(|cx| Quotes::new(draft_editor.clone(), cx));
         let opencode = ChatServers::default();
+        let available = Available::default();
         let host = DraftHost {
             drafts: drafts.clone(),
             quotes: quotes.clone(),
             draft_editor,
             owner: cx.weak_entity(),
             opencode: opencode.clone(),
+            available: available.clone(),
         };
         let chat = cx.new(|cx| Chat::new(Rc::new(host), cx));
         let subscriptions = vec![
@@ -169,6 +182,8 @@ impl DraftChat {
             drafts,
             quotes,
             opencode,
+            available,
+            check_agents: Task::ready(()),
             _subscriptions: subscriptions,
         }
     }
@@ -208,7 +223,10 @@ impl DraftChat {
                 }
             }
             Chat::Accepted { id } => ChatEvent::Accepted { id: id.clone() },
-            Chat::SwitchAgent { id } => ChatEvent::SwitchAgent { id: id.clone() },
+            Chat::SwitchAgent { id, to } => match AgentKind::from_key(to) {
+                Some(to) => ChatEvent::SwitchAgent { id: id.clone(), to },
+                None => return,
+            },
         };
         cx.emit(event);
     }
@@ -224,8 +242,41 @@ impl DraftChat {
             self.drafts
                 .borrow_mut()
                 .insert(draft.id.clone(), draft.clone());
+            self.check_agents(draft, cx);
         }
         self.chat.update(cx, |chat, cx| chat.set_session(id, cx));
+    }
+
+    /// Checks, in the background, which agents `draft` can switch to, when
+    /// it continues no session; the header offers them once known.
+    fn check_agents(&mut self, draft: &Draft, cx: &mut Context<Self>) {
+        if draft.meta.source.is_some() {
+            return;
+        }
+        let Some(home) = std::env::home_dir() else {
+            return;
+        };
+        let profile = AppSettings::global(cx)
+            .read(cx)
+            .settings
+            .resolve(&draft.meta.cwd, &home)
+            .profile
+            .value;
+        let ready = ShellEnv::ready(cx);
+        let id = draft.id.clone();
+        self.check_agents = cx.spawn(async move |this, cx| {
+            let env = ready.await;
+            // Runs the agents' version checks, so off the UI thread.
+            let available = cx
+                .background_executor()
+                .spawn(async move { switch::available(&env, profile.as_deref(), &home) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.available.borrow_mut().insert(id, available);
+                this.chat.update(cx, |_, cx| cx.notify());
+            })
+            .ok();
+        });
     }
 
     /// Drops `draft`'s conversation and agent, and starts its agent again
@@ -244,6 +295,7 @@ impl DraftChat {
         self.chat.update(cx, |chat, _| {
             if chat.current() != Some(id) {
                 self.drafts.borrow_mut().remove(id);
+                self.available.borrow_mut().remove(id);
             }
             chat.forget(id);
         });
@@ -614,6 +666,7 @@ struct DraftHost {
     draft_editor: Entity<Editor>,
     owner: WeakEntity<DraftChat>,
     opencode: ChatServers,
+    available: Available,
 }
 
 impl DraftHost {
@@ -749,26 +802,21 @@ impl ChatHost for DraftHost {
 
     fn switch_offer(&self, id: &str, _cx: &App) -> Option<SwitchOffer> {
         let draft = self.draft(id)?;
-        // A draft that continues no session can move to the other agent.
-        if draft.meta.source.is_some() {
+        let targets = switch::targets(&draft.meta, self.available.borrow().get(id)?);
+        if targets.is_empty() {
             return None;
         }
-        let (from, to, tooltip) = match draft.meta.backend {
-            Backend::Claude(_) => ("Claude Code", "pi", "Switch to Pi"),
-            Backend::Pi(_) => ("pi", "Claude Code", "Switch to Claude Code"),
-            Backend::Agy(_) => return None,
-            // Every opencode draft continues a session.
-            Backend::Opencode(_) => return None,
-        };
+        let from = AgentKind::of(&draft.meta.backend);
         Some(SwitchOffer {
-            tooltip: tooltip.into(),
-            confirm: (
-                format!("Switch this draft to {to}?"),
-                format!(
-                    "{to} starts a new conversation; this one with {from} isn't carried over. \
-                     The draft's text stays as it is."
-                ),
-            ),
+            tooltip: "Switch agent".into(),
+            targets: targets
+                .into_iter()
+                .map(|to| SwitchTarget {
+                    key: to.key().into(),
+                    label: agent_info::kind_info(to).title.into(),
+                    confirm: switch::confirm(from, to),
+                })
+                .collect(),
         })
     }
 

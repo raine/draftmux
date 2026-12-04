@@ -30,7 +30,7 @@ use gpui::{
 
 use crate::chat_model::ChatModel;
 use crate::edit_changes::{self, EditChange, EditHunk};
-use crate::host::{AgentInfo, ChatHost, StartedAgent};
+use crate::host::{AgentInfo, ChatHost, StartedAgent, SwitchTarget};
 use draftmux_core::drafts::tilde;
 use draftmux_markup_view::{self as markup_view, MarkupStyle, SelectBody};
 use draftmux_ui::activity::{WAVE_PERIOD, WAVE_STAGGER, spinner, wave};
@@ -39,6 +39,7 @@ use draftmux_ui::assets::{
     TOOL_OTHER_ICON, TOOL_READ_ICON, TOOL_WRITE_ICON,
 };
 use draftmux_ui::bounce::{Bounce, ListBounce};
+use draftmux_ui::menu::{MenuItem, menu_panel};
 use draftmux_ui::scrollbar::{ScrollbarState, Source, scrollbar};
 use draftmux_ui::selectable::{self, Scroller, TextSelection};
 use draftmux_ui::theme::{self, MONO, Palette, Theme};
@@ -86,9 +87,11 @@ pub enum ChatEvent {
     /// Session `id`'s agent accepted a prompt; a rejected or failed one isn't
     /// reported.
     Accepted { id: String },
-    /// The user accepted [`ChatHost::switch_offer`] for session `id`. Move
-    /// it, then pass it to [`Chat::restart`].
-    SwitchAgent { id: String },
+    /// The user picked the agent `to`, a [`SwitchTarget::key`] of
+    /// [`ChatHost::switch_offer`], for session `id`, confirming first when
+    /// that leaves a conversation behind. Move it, then pass it to
+    /// [`Chat::restart`].
+    SwitchAgent { id: String, to: SharedString },
 }
 
 impl EventEmitter<ChatEvent> for Chat {}
@@ -109,6 +112,11 @@ pub struct Chat {
     edit_hunks: RefCell<HashMap<String, Rc<Vec<EditHunk>>>>,
     /// The context chip's popover is open.
     context_open: bool,
+    /// The agent name's menu of agents to switch to is open.
+    switch_open: bool,
+    /// When that menu was last dismissed, so the click that dismissed it
+    /// on the agent name doesn't open it again.
+    switch_closed: Option<Instant>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -211,6 +219,8 @@ impl Chat {
             style_zoom: theme::get(cx).zoom,
             edit_hunks: RefCell::default(),
             context_open: false,
+            switch_open: false,
+            switch_closed: None,
         }
     }
 
@@ -299,9 +309,31 @@ impl Chat {
         }
     }
 
-    /// Asks the owner to move the shown session to another agent,
-    /// confirming first when that leaves a conversation behind.
-    fn switch_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens or closes the agent name's menu of agents to switch to.
+    fn toggle_switch_menu(&mut self, cx: &mut Context<Self>) {
+        let just_closed = self
+            .switch_closed
+            .take()
+            .is_some_and(|closed| closed.elapsed() < Duration::from_millis(100));
+        if just_closed {
+            return;
+        }
+        self.switch_open = !self.switch_open && !self.busy();
+        cx.notify();
+    }
+
+    fn close_switch_menu(&mut self, cx: &mut Context<Self>) {
+        self.switch_open = false;
+        self.switch_closed = Some(Instant::now());
+        cx.notify();
+    }
+
+    /// Asks the owner to move the shown session to the agent `key` of the
+    /// host's offer, confirming first when that leaves a conversation
+    /// behind.
+    fn switch_agent(&mut self, key: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.switch_open = false;
+        cx.notify();
         let Some(id) = self.current.clone() else {
             return;
         };
@@ -311,14 +343,18 @@ impl Chat {
         if session.transcript.busy {
             return;
         }
-        if session.transcript.items.is_empty() {
-            cx.emit(ChatEvent::SwitchAgent { id });
-            return;
-        }
-        let Some(offer) = self.host.switch_offer(&id, cx) else {
+        let Some(target) = self
+            .host
+            .switch_offer(&id, cx)
+            .and_then(|offer| offer.targets.into_iter().find(|target| target.key == key))
+        else {
             return;
         };
-        let (question, detail) = offer.confirm;
+        if session.transcript.items.is_empty() {
+            cx.emit(ChatEvent::SwitchAgent { id, to: key });
+            return;
+        }
+        let (question, detail) = target.confirm;
         let answer = window.prompt(
             gpui::PromptLevel::Info,
             &question,
@@ -328,11 +364,56 @@ impl Chat {
         );
         cx.spawn(async move |this, cx| {
             if answer.await.ok() == Some(1) {
-                this.update(cx, |_, cx| cx.emit(ChatEvent::SwitchAgent { id }))
+                this.update(cx, |_, cx| cx.emit(ChatEvent::SwitchAgent { id, to: key }))
                     .ok();
             }
         })
         .detach();
+    }
+
+    /// The agent name's menu of the agents in `targets`.
+    fn switch_menu(
+        &self,
+        targets: &[SwitchTarget],
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut items = vec![MenuItem {
+            label: "Switch to".into(),
+            checked: false,
+            enabled: false,
+            action: None,
+            detail: None,
+            heading: true,
+        }];
+        items.extend(targets.iter().map(|target| MenuItem {
+            label: target.label.clone(),
+            checked: false,
+            enabled: true,
+            action: Some(target.key.clone()),
+            detail: None,
+            heading: false,
+        }));
+        let pick = cx.entity().downgrade();
+        let dismiss = cx.entity().downgrade();
+        deferred(
+            anchored()
+                .anchor(Anchor::TopLeft)
+                .snap_to_window_with_margin(px(8.))
+                .child(menu_panel(
+                    palette,
+                    &items,
+                    move |key, window, cx| {
+                        pick.update(cx, |this, cx| this.switch_agent(key, window, cx))
+                            .ok();
+                    },
+                    move |_, cx| {
+                        dismiss
+                            .update(cx, |this, cx| this.close_switch_menu(cx))
+                            .ok();
+                    },
+                )),
+        )
     }
 
     /// Shows session `id`'s conversation, starting its agent the first time;
@@ -354,6 +435,7 @@ impl Chat {
             session.unsent = unsent;
         }
         self.current = id.clone();
+        self.switch_open = false;
         self.text_selection
             .update(cx, |selection, cx| selection.reset(cx));
         if let Some(id) = id {
@@ -1228,8 +1310,11 @@ impl Chat {
             None => self.host.agent_info(None, cx),
         };
         let id = self.current.as_deref();
-        let switch = id.and_then(|id| self.host.switch_offer(id, cx));
+        let switch = id
+            .and_then(|id| self.host.switch_offer(id, cx))
+            .filter(|offer| !offer.targets.is_empty());
         let busy = self.busy();
+        let menu_open = self.switch_open && !busy && switch.is_some();
         let detail = id.and_then(|id| self.host.header_detail(id, cx));
         div()
             .h(px(32.))
@@ -1264,23 +1349,42 @@ impl Chat {
                     )
                     .when_some(switch, |agent, switch| {
                         agent
+                            .relative()
                             .ml(px(-4.))
                             .mr(px(-4.))
                             .px(px(4.))
                             .h(px(22.))
                             .rounded(px(5.))
-                            .tooltip(draftmux_ui::tooltip::text(if busy {
-                                "Can't switch agents while the agent is working".into()
-                            } else {
-                                switch.tooltip
-                            }))
+                            .when(!menu_open, |agent| {
+                                agent.tooltip(draftmux_ui::tooltip::text(if busy {
+                                    "Can't switch agents while the agent is working".into()
+                                } else {
+                                    switch.tooltip
+                                }))
+                            })
                             .when(!busy, |agent| {
                                 agent
+                                    .cursor_pointer()
                                     .hover(|style| style.bg(palette.hover))
+                                    .when(menu_open, |agent| agent.bg(palette.hover))
                                     .active(|style| style.opacity(0.8))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.switch_agent(window, cx)
-                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.toggle_switch_menu(cx)
+                                        }),
+                                    )
+                            })
+                            .when(menu_open, |agent| {
+                                agent.child(
+                                    div()
+                                        .absolute()
+                                        .top_full()
+                                        .left_0()
+                                        .mt_1()
+                                        .child(self.switch_menu(&switch.targets, palette, cx)),
+                                )
                             })
                     }),
             )

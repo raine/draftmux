@@ -39,7 +39,7 @@ use crate::{ipc, opencode, resources, source};
 
 /// How long pi gets to start and fork the source session, and opencode each
 /// request that reads, forks or creates a session.
-const FORK_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const FORK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Create a draft from a pi, Claude Code, opencode or Antigravity session,
 /// focus it in the app and print its ID.
@@ -205,12 +205,7 @@ pub(crate) fn agy_available() -> Result<(), String> {
 /// The opencode 2 the app runs, with the login shell's environment it runs
 /// it with, or a message for the user.
 pub(crate) fn opencode_available() -> Result<Opencode, String> {
-    let env = shell_env::ShellEnv::capture();
-    let program = opencode::program(env.vars())?;
-    Ok(Opencode {
-        program,
-        vars: env.vars().to_vec(),
-    })
+    Opencode::find(&shell_env::ShellEnv::capture())
 }
 
 /// An opencode 2 executable and the environment to run it with.
@@ -220,8 +215,17 @@ pub(crate) struct Opencode {
 }
 
 impl Opencode {
+    /// The opencode 2 found with `env`, run with its variables, or a message
+    /// for the user. Blocks while it runs candidates' `--version`.
+    pub(crate) fn find(env: &shell_env::ShellEnv) -> Result<Self, String> {
+        Ok(Opencode {
+            program: opencode::program(env.vars())?,
+            vars: env.vars().to_vec(),
+        })
+    }
+
     /// Commands for its server, run in `cwd`.
-    fn command(&self, cwd: &Path) -> CommandFactory {
+    pub(crate) fn command(&self, cwd: &Path) -> CommandFactory {
         opencode::command_factory(self.program.clone(), self.vars.clone(), cwd.to_owned())
     }
 }
@@ -607,7 +611,7 @@ fn create(args: &Args, store: &Store, agents: &Agents, settings: &Settings) -> R
             }
             store.create_with_session(new, |_| {
                 if plan == Plan::OpencodeFresh {
-                    return start_opencode_session(
+                    return crate::session::opencode(
                         opencode,
                         cwd,
                         drafting,
@@ -712,34 +716,6 @@ fn find(
         opencode: None,
     };
     Ok((handoff, resolved, plan))
-}
-
-/// A new archived opencode session in `cwd` for a summary hand-off, on the
-/// `drafting` model, else `fallback`, else opencode's default.
-fn start_opencode_session(
-    opencode: &Opencode,
-    cwd: &Path,
-    drafting: Option<draftmux_storage::OpencodeModel>,
-    fallback: Option<draftmux_opencode_rpc::ModelRef>,
-    selection_model: Option<draftmux_storage::OpencodeModel>,
-) -> Result<Backend, draftmux_opencode_rpc::Error> {
-    let model = drafting
-        .as_ref()
-        .map(crate::opencode::model_ref)
-        .or(fallback);
-    let session = draftmux_opencode_rpc::create_session(
-        &opencode.command(cwd),
-        cwd,
-        model.as_ref(),
-        true,
-        FORK_TIMEOUT,
-    )?;
-    Ok(Backend::Opencode(OpencodeSession {
-        session_id: session,
-        fork: None,
-        model: drafting,
-        selection_model,
-    }))
 }
 
 /// An archived fork of the opencode session `id`, which opencode's session

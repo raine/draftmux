@@ -16,4 +16,4 @@ pub mod model_picker;
 pub use chat::{
     COMPOSER_RADIUS, Chat, ChatEvent, CompactSession, Send, Stop, close_button, init, quote_label,
 };
-pub use host::{AgentInfo, ChatHost, StartedAgent, SwitchOffer};
+pub use host::{AgentInfo, ChatHost, StartedAgent, SwitchOffer, SwitchTarget};
