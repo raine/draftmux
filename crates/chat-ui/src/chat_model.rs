@@ -387,6 +387,7 @@ impl ChatModel {
                 action: Some(level),
                 detail: detail.map(Into::into),
                 heading: false,
+                icon: None,
             };
         let mut items = vec![MenuItem {
             label: self.terms.thinking_heading.into(),
@@ -395,6 +396,7 @@ impl ChatModel {
             action: None,
             detail: None,
             heading: true,
+            icon: None,
         }];
         if self.agent.capabilities().default_thinking {
             items.push(item(AUTO.into(), None, Some("Model default")));

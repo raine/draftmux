@@ -371,29 +371,42 @@ impl Chat {
         .detach();
     }
 
-    /// The agent name's menu of the agents in `targets`.
+    /// The agent name's menu: `current`, the session's agent, checked, and
+    /// the agents in `targets` to switch to.
     fn switch_menu(
         &self,
+        current: AgentInfo,
         targets: &[SwitchTarget],
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut items = vec![MenuItem {
-            label: "Switch to".into(),
-            checked: false,
-            enabled: false,
-            action: None,
-            detail: None,
-            heading: true,
-        }];
-        items.extend(targets.iter().map(|target| MenuItem {
-            label: target.label.clone(),
-            checked: false,
+        let item = |info: AgentInfo, action: Option<SharedString>| MenuItem {
+            label: info.title.into(),
+            checked: action.is_none(),
             enabled: true,
-            action: Some(target.key.clone()),
+            // The session's own agent only closes the menu.
+            action: Some(action),
             detail: None,
             heading: false,
-        }));
+            icon: Some((info.icon.into(), info.icon_size)),
+        };
+        let mut items = vec![
+            MenuItem {
+                label: "Agent".into(),
+                checked: false,
+                enabled: false,
+                action: None,
+                detail: None,
+                heading: true,
+                icon: None,
+            },
+            item(current, None),
+        ];
+        items.extend(
+            targets
+                .iter()
+                .map(|target| item(target.info, Some(target.key.clone()))),
+        );
         let pick = cx.entity().downgrade();
         let dismiss = cx.entity().downgrade();
         deferred(
@@ -404,8 +417,11 @@ impl Chat {
                     palette,
                     &items,
                     move |key, window, cx| {
-                        pick.update(cx, |this, cx| this.switch_agent(key, window, cx))
-                            .ok();
+                        pick.update(cx, |this, cx| match key {
+                            Some(key) => this.switch_agent(key, window, cx),
+                            None => this.close_switch_menu(cx),
+                        })
+                        .ok();
                     },
                     move |_, cx| {
                         dismiss
@@ -1315,6 +1331,7 @@ impl Chat {
             .filter(|offer| !offer.targets.is_empty());
         let busy = self.busy();
         let menu_open = self.switch_open && !busy && switch.is_some();
+        let current = agent;
         let detail = id.and_then(|id| self.host.header_detail(id, cx));
         div()
             .h(px(32.))
@@ -1378,12 +1395,9 @@ impl Chat {
                             })
                             .when(menu_open, |agent| {
                                 agent.child(
-                                    div()
-                                        .absolute()
-                                        .top_full()
-                                        .left_0()
-                                        .mt_1()
-                                        .child(self.switch_menu(&switch.targets, palette, cx)),
+                                    div().absolute().top_full().left_0().mt_1().child(
+                                        self.switch_menu(current, &switch.targets, palette, cx),
+                                    ),
                                 )
                             })
                     }),

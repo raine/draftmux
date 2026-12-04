@@ -137,6 +137,7 @@ fn context_menu(items: Vec<ContextMenuItem>, _: &mut Window, cx: &mut App) -> An
                 action: item.action.is_some().then_some(ix),
                 detail: None,
                 heading: false,
+                icon: None,
             };
             (menu_item, item.action)
         })

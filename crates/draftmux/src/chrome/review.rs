@@ -964,6 +964,7 @@ impl Chrome {
             action: None,
             detail: None,
             heading: true,
+            icon: None,
         }];
         items.extend(edits.iter().enumerate().rev().map(|(ix, edit)| MenuItem {
             label: format!("“{}”", clip(&edit.prompt, 34)).into(),
@@ -972,6 +973,7 @@ impl Chrome {
             action: Some(Some(ix)),
             detail: Some(relative_time(edit.at, now).into()),
             heading: false,
+            icon: None,
         }));
         items.push(MenuItem {
             label: SharedString::default(),
@@ -980,6 +982,7 @@ impl Chrome {
             action: None,
             detail: None,
             heading: false,
+            icon: None,
         });
         items.push(MenuItem {
             label: "Restore the Before Column".into(),
@@ -988,6 +991,7 @@ impl Chrome {
             action: Some(None),
             detail: None,
             heading: false,
+            icon: None,
         });
         let pick = cx.entity().downgrade();
         let dismiss = cx.entity().downgrade();

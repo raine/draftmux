@@ -292,6 +292,7 @@ impl Formatter {
             action: Some(wrap),
             detail: None,
             heading: false,
+            icon: None,
         };
         let items = [
             item(format!("Wrap at {WRAP_WIDTH} Columns"), Wrap::Always),

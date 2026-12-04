@@ -620,6 +620,7 @@ impl Chrome {
             action: Some(action),
             detail: None,
             heading: false,
+            icon: None,
         };
         let items = [
             item("Copy Draft ID", RowAction::CopyId),
@@ -631,6 +632,7 @@ impl Chrome {
                 action: None,
                 detail: None,
                 heading: false,
+                icon: None,
             },
             if self
                 .session

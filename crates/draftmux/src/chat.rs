@@ -813,7 +813,7 @@ impl ChatHost for DraftHost {
                 .into_iter()
                 .map(|to| SwitchTarget {
                     key: to.key().into(),
-                    label: agent_info::kind_info(to).title.into(),
+                    info: agent_info::kind_info(to),
                     confirm: switch::confirm(from, to),
                 })
                 .collect(),

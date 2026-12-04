@@ -50,7 +50,8 @@ pub struct StartedAgent {
 }
 
 /// An offer to move a session to another agent: the header's agent name
-/// opens a menu of the agents it can move to.
+/// opens a menu of the session's agent, checked, and the agents it can move
+/// to.
 pub struct SwitchOffer {
     /// The agent name's tooltip, such as "Switch agent".
     pub tooltip: SharedString,
@@ -64,8 +65,8 @@ pub struct SwitchTarget {
     /// The host's name for the agent, which
     /// [`ChatEvent::SwitchAgent`](crate::ChatEvent::SwitchAgent) passes back.
     pub key: SharedString,
-    /// The menu row's label, such as "Claude Code".
-    pub label: SharedString,
+    /// How the menu row names and draws the agent.
+    pub info: AgentInfo,
     /// The question asked before leaving a conversation behind for this
     /// agent, and its detail.
     pub confirm: (String, String),

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, FocusHandle, FontWeight, IntoElement, RenderOnce, ScrollHandle, SharedString, Window,
-    anchored, div, ease_out_quint, point, prelude::*, px,
+    anchored, div, ease_out_quint, point, prelude::*, px, svg,
 };
 
 use crate::shadow;
@@ -23,6 +23,8 @@ pub struct MenuItem<A> {
     pub detail: Option<SharedString>,
     /// Draws the label as a section heading; it has no action.
     pub heading: bool,
+    /// An icon before the label: an asset path and its size in pixels.
+    pub icon: Option<(SharedString, f32)>,
 }
 
 gpui::actions!(menu, [Previous, Next, Confirm, Cancel]);
@@ -299,6 +301,23 @@ impl<A: Clone + 'static> RenderOnce for MenuPanel<A> {
                                 .text_center()
                                 .child(if item.checked { "✓" } else { "" }),
                         )
+                        .children(item.icon.clone().map(|(path, size)| {
+                            div()
+                                .w(px(16.))
+                                .mr(px(6.))
+                                .flex_none()
+                                .flex()
+                                .justify_center()
+                                .child(svg().path(path).size(px(size)).text_color(
+                                    if selected == Some(ix) {
+                                        c.on_accent
+                                    } else if enabled {
+                                        c.muted
+                                    } else {
+                                        c.faint
+                                    },
+                                ))
+                        }))
                         .child(div().min_w_0().truncate().child(item.label.clone()))
                         .children(item.detail.clone().map(|detail| {
                             div()

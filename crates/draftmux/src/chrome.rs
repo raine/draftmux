@@ -2157,6 +2157,7 @@ fn github_menu_panel(
         action: Some(target),
         detail: detail.map(Into::into),
         heading: false,
+        icon: None,
     };
     let items = [
         item("Comment, Issue or PR", None, Target::Github),

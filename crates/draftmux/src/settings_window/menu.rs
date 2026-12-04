@@ -63,6 +63,7 @@ fn item(label: SharedString, checked: bool, choice: Choice) -> MenuItem<Choice> 
         action: Some(choice),
         detail: None,
         heading: false,
+        icon: None,
     }
 }
 
@@ -74,6 +75,7 @@ fn separator() -> MenuItem<Choice> {
         action: None,
         detail: None,
         heading: false,
+        icon: None,
     }
 }
 
