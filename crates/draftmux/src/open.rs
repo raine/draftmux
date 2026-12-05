@@ -2386,7 +2386,12 @@ cat > /dev/null
         // The fork's server ran in the session's directory.
         let record: Value =
             serde_json::from_str(&fs::read_to_string(tmp.path().join("record")).unwrap()).unwrap();
-        assert_eq!(record["cwd"], json!(cwd.canonicalize().unwrap()));
+        assert_eq!(
+            Path::new(record["cwd"].as_str().unwrap())
+                .canonicalize()
+                .unwrap(),
+            cwd.canonicalize().unwrap()
+        );
     }
 
     #[test]

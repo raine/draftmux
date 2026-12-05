@@ -176,7 +176,8 @@ const PROMPT_ACCEPTED: &str = r#"< 200 {"data": {"id": "msg_1", "type": "user"}}
 
 #[test]
 fn a_run_maps_to_contract_events() {
-    let draft_placeholder = "DRAFT";
+    let mut h = Harness::new(&["placeholder"]);
+    let draft = h.draft();
     let script = [
         "> POST /api/session/ses_1/prompt".to_owned(),
         PROMPT_ACCEPTED.into(),
@@ -196,12 +197,12 @@ fn a_run_maps_to_contract_events() {
         event("session.tool.input.started", json!({"id": "t1", "name": "edit"})),
         event(
             "session.tool.called",
-            json!({"id": "t1", "input": {"path": draft_placeholder, "oldString": "Hello", "newString": "Hi"}, "executed": true}),
+            json!({"id": "t1", "input": {"path": draft, "oldString": "Hello", "newString": "Hi"}, "executed": true}),
         ),
         event(
             "session.tool.success",
             json!({"id": "t1", "content": [{"type": "text", "text": "Edited."}],
-                   "metadata": {"files": [{"file": draft_placeholder, "patch": "@@ -1 +1 @@\n-Hello\n+Hi"}]}}),
+                   "metadata": {"files": [{"file": draft, "patch": "@@ -1 +1 @@\n-Hello\n+Hi"}]}}),
         ),
         event("session.tool.input.started", json!({"id": "t2", "name": "write"})),
         event(
@@ -230,8 +231,6 @@ fn a_run_maps_to_contract_events() {
         event("session.execution.succeeded", json!({})),
     ]
     .join("\n");
-    let mut h = Harness::new(&["placeholder"]);
-    let script = script.replace(draft_placeholder, &h.draft().display().to_string());
     std::fs::write(h.dir.path().join("script-0"), script).unwrap();
 
     let content = vec![
@@ -352,7 +351,9 @@ fn a_run_maps_to_contract_events() {
         rules[0],
         json!({"action": "edit", "resource": "*", "effect": "deny"})
     );
-    assert!(rules.contains(&json!({"action": "edit", "resource": draft, "effect": "allow"})));
+    assert!(rules.contains(
+        &json!({"action": "edit", "resource": draft.replace('\\', "/"), "effect": "allow"})
+    ));
     assert!(
         rules.contains(
             &json!({"action": "edit", "resource": "../store/draft.md", "effect": "allow"})
