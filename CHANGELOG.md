@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix: On Linux, the selection popover's comment field takes the keyboard.
+  Typing used to go to the draft and replace the selected text.
+
 ## v0.9.0 (2026-12-05)
 
 - New: Draft with Google Antigravity's `agy` 1.5.0 or later. Use `/draftmux` in

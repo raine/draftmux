@@ -61,7 +61,8 @@ impl SelectionPopover {
             });
         }
         let entity = this.clone();
-        div()
+        let inline_comment = popover.comments_inline() && popover.in_preview(cx) == preview;
+        let pane_element = div()
             .size_full()
             .relative()
             .map(|div| match &context {
@@ -125,6 +126,7 @@ impl SelectionPopover {
                 popover.state.open().is_some()
                     && popover.panel.is_none()
                     && popover.content_size.is_none()
+                    && !popover.comments_inline()
                     && popover.in_preview(cx) == preview,
                 |pane| {
                     // Style the measured element itself: an auto-sized wrapper
@@ -156,7 +158,45 @@ impl SelectionPopover {
                 .top_0()
                 .left_0()
                 .size_full(),
-            )
+            );
+        if !inline_comment {
+            return pane_element.into_any_element();
+        }
+        // Outside the pane's key contexts, so the editor's keys don't apply
+        // in the field.
+        div()
+            .size_full()
+            .relative()
+            .child(pane_element)
+            .child(popover.inline_comment_card(this, cx))
+            .into_any_element()
+    }
+
+    /// The comment field drawn over the main window where the selection's
+    /// popover would be. Until it's placed it's drawn invisibly, to measure
+    /// it and to take the focus at once.
+    fn inline_comment_card(&self, this: &Entity<Self>, cx: &App) -> AnyElement {
+        let palette = theme::palette(cx);
+        let placed = self.inline.map(|(bounds, _)| bounds);
+        let size = placed.map_or(gpui::size(px(0.), px(0.)), |bounds| bounds.size);
+        let card = div()
+            .id("inline-comment")
+            .occlude()
+            .w(size.width)
+            .h(size.height)
+            .rounded(px(crate::platform::POPUP_RADIUS))
+            .border_1()
+            .border_color(palette.hairline)
+            .shadow_lg()
+            .bg(crate::platform::menu_color(palette))
+            .text_color(palette.text)
+            .text_size(px(13.))
+            .font_family(editor::platform::ui_font())
+            .when(placed.is_none(), |card| card.invisible())
+            .child(measured_content(this.clone(), self.content(this, cx)));
+        let origin = placed.map_or(gpui::point(px(0.), px(0.)), |bounds| bounds.origin);
+        gpui::deferred(gpui::anchored().position(origin).child(card))
+            .with_priority(1)
             .into_any_element()
     }
 

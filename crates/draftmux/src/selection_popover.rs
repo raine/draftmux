@@ -25,7 +25,10 @@
 //! (see [`SelectionPopover::wrap`]). A click makes the panel key only until
 //! the mouse button is released. The comment field is the exception: the
 //! panel stays key while it's shown, and the main window keeps the editor
-//! focused behind it.
+//! focused behind it. Where a pop-up can't take the keyboard (see
+//! [`crate::platform::POPUP_TAKES_KEYBOARD`]), the panel closes while the
+//! field shows, and the field is drawn over the pane in the main window and
+//! focused there; the editor gets the focus back when the field goes.
 //!
 //! The panel floats above other apps' windows, so it closes while the app
 //! is inactive and opens again once the main window is active. Losing focus
@@ -82,7 +85,7 @@ use badges::BadgeTrail;
 use calls::Call;
 use draftmux_ui::selectable::{SelectionStarted, TextSelection, TrackedClicked};
 use draftmux_ui::theme;
-use panel::Panel;
+use panel::{Edge, Panel};
 use state::{Effect, Mode, RequestId};
 
 type State = state::State<TrackedId>;
@@ -216,6 +219,12 @@ pub struct SelectionPopover {
     calls: HashMap<RequestId, Call>,
     /// The comment field, while the popover shows it.
     comment: Option<CommentField>,
+    /// Whether the comment field shows in the main window rather than the
+    /// panel, which can't take the keyboard here.
+    inline_comment: bool,
+    /// Where the comment field shows in the main window, in its
+    /// coordinates, and the edge that faces the selection.
+    inline: Option<(Bounds<Pixels>, Edge)>,
     panel: Option<Panel>,
     /// The popover content's size, measured by the panel after layout.
     content_size: Option<Size<Pixels>>,
@@ -260,7 +269,13 @@ pub struct SelectionPopover {
 /// The comment field, which follows its text while it's shown.
 struct CommentField {
     field: Entity<Editor>,
+    /// The pane the field was opened from, which gets the keyboard back
+    /// when the field in the main window goes.
+    return_focus: FocusHandle,
     _observer: Subscription,
+    /// Dismisses the popover when the field in the main window loses focus
+    /// to something other than the panes.
+    _focus_out: Option<Subscription>,
 }
 
 impl SelectionPopover {
@@ -275,11 +290,14 @@ impl SelectionPopover {
         let editor_focus = editor.read(cx).focus_handle(cx);
         let preview_focus = preview.read(cx).focus_handle(cx);
         // Focus moving out of both panes, to the chat's composer for one,
-        // dismisses the popover; the selection itself stays.
+        // dismisses the popover; the selection itself stays. The comment
+        // field in the main window keeps it.
         let focus_out = |handle: &FocusHandle, window: &mut Window, cx: &mut Context<Self>| {
             let panes = [editor_focus.clone(), preview_focus.clone()];
             cx.on_focus_out(handle, window, move |this, _, window, cx| {
-                if !panes.iter().any(|pane| pane.contains_focused(window, cx)) {
+                if !panes.iter().any(|pane| pane.contains_focused(window, cx))
+                    && !this.comment_focused(window, cx)
+                {
                     this.dismiss(cx);
                 }
             })
@@ -346,6 +364,8 @@ impl SelectionPopover {
             state: State::default(),
             calls: HashMap::new(),
             comment: None,
+            inline_comment: !crate::platform::POPUP_TAKES_KEYBOARD,
+            inline: None,
             panel: None,
             content_size: None,
             staged_size: None,
@@ -640,11 +660,18 @@ impl SelectionPopover {
                 this.changed(cx);
             }
         });
+        let return_focus = if self.in_preview(cx) {
+            self.preview.read(cx).focus_handle(cx)
+        } else {
+            self.editor.read(cx).focus_handle(cx)
+        };
         let outcome = self.state.start_comment();
         self.carry_out(outcome, cx);
         self.comment = Some(CommentField {
             field,
+            return_focus,
             _observer: observer,
+            _focus_out: None,
         });
         self.focus_comment(cx);
     }
@@ -655,6 +682,41 @@ impl SelectionPopover {
             .as_ref()
             .filter(|_| self.state.commenting())
             .map(|comment| &comment.field)
+    }
+
+    /// Whether the comment field shows in the main window now.
+    fn comments_inline(&self) -> bool {
+        self.inline_comment && self.comment_field().is_some()
+    }
+
+    /// Whether the comment field has the main window's keyboard.
+    fn comment_focused(&self, window: &Window, cx: &App) -> bool {
+        self.comments_inline()
+            && self
+                .comment_field()
+                .is_some_and(|field| field.focus_handle(cx).is_focused(window))
+    }
+
+    /// Drops the comment field. One in the main window that has the
+    /// keyboard gives it back to the pane it was opened from.
+    fn drop_comment(&mut self, cx: &mut Context<Self>) {
+        self.inline = None;
+        let Some(comment) = self.comment.take() else {
+            return;
+        };
+        if !self.inline_comment {
+            return;
+        }
+        let field = comment.field.focus_handle(cx);
+        let main = self.main;
+        cx.defer(move |cx| {
+            main.update(cx, |_, window, cx| {
+                if field.is_focused(window) {
+                    window.focus(&comment.return_focus, cx);
+                }
+            })
+            .ok();
+        });
     }
 
     /// Leaves the comment field for the items it replaced, with Comment
@@ -866,7 +928,7 @@ impl SelectionPopover {
                 Effect::ContinueFailed(err) => cx.emit(SelectionPopoverEvent::ContinueFailed(err)),
                 Effect::Dismissed => {
                     self.pending_show = None;
-                    self.comment = None;
+                    self.drop_comment(cx);
                     self.hidden = false;
                 }
                 // Closed now rather than after the main window's next draw:
@@ -885,7 +947,7 @@ impl SelectionPopover {
             }
         }
         if !self.state.commenting() {
-            self.comment = None;
+            self.drop_comment(cx);
         }
     }
 }
@@ -1211,7 +1273,9 @@ mod tests {
                         popover.carry_out(outcome, cx);
                         popover.comment = Some(CommentField {
                             field: field.clone(),
+                            return_focus: popover.editor.read(cx).focus_handle(cx),
                             _observer: cx.observe(&field, |_, _, _| {}),
+                            _focus_out: None,
                         });
                     };
                 show(popover, 3..8, Mode::Actions(actions), cx);
@@ -1232,6 +1296,92 @@ mod tests {
             assert!(popover.read(cx).state.open().is_none());
         });
         assert_eq!(*sent.borrow(), ["Make it formal"]);
+    }
+
+    #[gpui::test]
+    fn a_comment_field_in_the_main_window_takes_the_keyboard_from_the_editor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let config = tempfile::tempdir().unwrap();
+        let (editor, popover, cx) = wrapped_setup("The quick fox\n", config.path(), cx);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let start = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                editor.update(cx, |editor, cx| editor.select_range(0..3, cx));
+                popover.update(cx, |popover, cx| {
+                    popover.inline_comment = true;
+                    let Mode::Actions(actions) = popover.items_mode(cx) else {
+                        panic!("one selection has the actions");
+                    };
+                    show(popover, 0..3, Mode::Actions(actions), cx);
+                    popover.start_comment(cx);
+                });
+            });
+            cx.run_until_parked();
+            let field = popover.read_with(cx, |popover, _| {
+                assert!(popover.panel.is_none());
+                assert!(popover.inline.is_some());
+                popover.comment_field().cloned().expect("commenting")
+            });
+            assert!(cx.update(|window, cx| field.focus_handle(cx).is_focused(window)));
+            field
+        };
+        cx.update(|_, cx| {
+            let sent = sent.clone();
+            cx.subscribe(&popover, move |_, event, _| {
+                if let SelectionPopoverEvent::Comment(text) = event {
+                    sent.borrow_mut().push(text.clone())
+                }
+            })
+            .detach();
+        });
+        let editor_focused = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| editor.focus_handle(cx).is_focused(window))
+        };
+
+        // Typing goes to the field, not over the selection.
+        let field = start(cx);
+        cx.simulate_input("zzz");
+        assert_eq!(
+            field.read_with(cx, |field, _| field.text().to_string()),
+            "zzz"
+        );
+        assert_eq!(
+            editor.read_with(cx, |e, _| e.text().to_string()),
+            "The quick fox\n"
+        );
+        // Esc goes back to the items, with the selection and the keyboard
+        // back in the editor.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        popover.read_with(cx, |popover, _| {
+            assert!(matches!(
+                popover.state.open().unwrap().mode,
+                Mode::Actions(_)
+            ));
+            assert!(popover.comment.is_none() && popover.inline.is_none());
+        });
+        assert!(editor_focused(cx));
+        assert_eq!(editor.read_with(cx, |e, _| e.selected_range()), 0..3);
+
+        // Enter sends it, and the editor has the keyboard again.
+        start(cx);
+        cx.simulate_input("Make it formal");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(*sent.borrow(), ["Make it formal"]);
+        assert!(popover.read_with(cx, |p, _| p.state.open().is_none()));
+        assert!(editor_focused(cx));
+        assert_eq!(
+            editor.read_with(cx, |e, _| e.text().to_string()),
+            "The quick fox\n"
+        );
+
+        // Focus leaving the field for elsewhere dismisses the popover.
+        start(cx);
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        assert!(popover.read_with(cx, |p, _| p.state.open().is_none()));
     }
 
     #[gpui::test]

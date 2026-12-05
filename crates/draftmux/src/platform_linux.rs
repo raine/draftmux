@@ -109,6 +109,12 @@ pub fn menu_color(palette: &draftmux_ui::theme::Palette) -> gpui::Hsla {
 /// Keeps pop-up items at their 5px radius inside the padding.
 pub const POPUP_RADIUS: f32 = 10.;
 
+/// Whether a pop-up window can take the keyboard. Windows activates one.
+/// On Linux the keyboard stays with the main window: Wayland gives it to an
+/// ungrabbed popup's parent, and X11 window managers don't focus the
+/// override-redirect window gpui opens a pop-up as.
+pub const POPUP_TAKES_KEYBOARD: bool = !cfg!(target_os = "linux");
+
 pub fn popup_background() -> gpui::WindowBackgroundAppearance {
     gpui::WindowBackgroundAppearance::Opaque
 }

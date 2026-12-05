@@ -135,8 +135,12 @@ impl SelectionPopover {
 
     /// Makes the panel key with the comment field focused, if it's shown.
     /// The main window keeps the editor focused, so the selection stays
-    /// painted.
+    /// painted. Where the panel can't take the keyboard, the field is in
+    /// the main window and focused there instead.
     pub(super) fn focus_comment(&self, cx: &mut Context<Self>) {
+        if self.inline_comment {
+            return self.focus_inline_comment(cx);
+        }
         let (Some(panel), Some(comment)) = (&self.panel, self.comment_field()) else {
             return;
         };
@@ -148,6 +152,36 @@ impl SelectionPopover {
                     window.focus(&focus, cx);
                 })
                 .ok();
+        });
+    }
+
+    /// Focuses the comment field in the main window, and dismisses the
+    /// popover once focus leaves it for anything but the panes.
+    fn focus_inline_comment(&self, cx: &mut Context<Self>) {
+        let Some(field) = self.comment_field() else {
+            return;
+        };
+        let focus = field.focus_handle(cx);
+        let panes = [
+            self.editor.read(cx).focus_handle(cx),
+            self.preview.read(cx).focus_handle(cx),
+        ];
+        let (main, this) = (self.main, cx.entity());
+        cx.defer(move |cx| {
+            main.update(cx, |_, window, cx| {
+                window.focus(&focus, cx);
+                this.update(cx, |this, cx| {
+                    let focus_out = cx.on_focus_out(&focus, window, move |this, _, window, cx| {
+                        if !panes.iter().any(|pane| pane.contains_focused(window, cx)) {
+                            this.dismiss(cx);
+                        }
+                    });
+                    if let Some(comment) = &mut this.comment {
+                        comment._focus_out = Some(focus_out);
+                    }
+                });
+            })
+            .ok();
         });
     }
 
@@ -182,6 +216,21 @@ impl SelectionPopover {
         // Wait for the content's size rather than show a guess and correct
         // it, which reopens the panel wherever it moves.
         if self.opening || (self.state.open().is_some() && self.content_size.is_none()) {
+            return;
+        }
+        // The comment field in the main window replaces the panel, on the
+        // side of the selection the panel was on.
+        if self.comments_inline() {
+            let side = self
+                .inline
+                .map(|(_, side)| side)
+                .or_else(|| self.panel.as_ref().map(|panel| panel.side));
+            self.close_panel(cx);
+            let inline = self.placement_in_window(side, cx);
+            if self.inline != inline {
+                self.inline = inline;
+                cx.notify();
+            }
             return;
         }
         let target = self.placement(window, cx);
@@ -237,6 +286,15 @@ impl SelectionPopover {
         if self.hidden {
             return None;
         }
+        let side = self.panel.as_ref().map(|panel| panel.side);
+        let (bounds, side) = self.placement_in_window(side, cx)?;
+        let origin = window.bounds().origin + bounds.origin;
+        Some((Bounds::new(origin.map(|v| v.round()), bounds.size), side))
+    }
+
+    /// Where the popover goes in the main window's coordinates, keeping
+    /// it on `side` of the selection where it can (see [`place`]).
+    fn placement_in_window(&self, side: Option<Edge>, cx: &App) -> Option<(Bounds<Pixels>, Edge)> {
         let open = self.state.open()?;
         let reopened = open.passage.filter(|_| open.reopened);
         let (pane, rows) = if self.in_preview(cx) {
@@ -254,16 +312,13 @@ impl SelectionPopover {
         } else {
             (self.pane.get()?, self.editor.read(cx).selection_bounds())
         };
-        let side = self.panel.as_ref().map(|panel| panel.side);
-        let (bounds, side) = place(
+        place(
             &rows,
             pane,
             self.content_size?,
             self.options_height(cx),
             side,
-        )?;
-        let origin = window.bounds().origin + bounds.origin;
-        Some((Bounds::new(origin.map(|v| v.round()), bounds.size), side))
+        )
     }
 
     /// While options are coming in or shown, the height the list is

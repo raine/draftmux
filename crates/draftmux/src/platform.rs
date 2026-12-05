@@ -66,6 +66,9 @@ pub fn menu_color(palette: &draftmux_ui::theme::Palette) -> gpui::Hsla {
 /// The corner radius the window server gives pop-up windows on macOS 26.
 pub const POPUP_RADIUS: f32 = 14.;
 
+/// Whether a pop-up window can take the keyboard: a key panel gets it.
+pub const POPUP_TAKES_KEYBOARD: bool = true;
+
 pub fn popup_background() -> gpui::WindowBackgroundAppearance {
     gpui::WindowBackgroundAppearance::Blurred
 }
