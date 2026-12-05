@@ -757,10 +757,8 @@ fn a_oneshot_rejects_tools_and_deletes_its_session() {
             required: true,
         }],
         cleanup: Some(Box::new(move |id| {
-            let mut command = Command::new("sh");
-            command
-                .args(["-c", "printf %s \"$1\" > \"$2\"", "sh", id])
-                .arg(&target);
+            let mut command = Command::new(env!("CARGO_BIN_EXE_fake-acp"));
+            command.arg("clean").arg(id).arg(&target);
             command
         })),
     })

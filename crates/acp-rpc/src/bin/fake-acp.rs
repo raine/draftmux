@@ -31,6 +31,12 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some("clean".as_ref()) {
+        let session = args.next().unwrap();
+        std::fs::write(args.next().unwrap(), session.to_str().unwrap()).unwrap();
+        return;
+    }
     let dir = PathBuf::from(std::env::var_os("FAKE_ACP_DIR").unwrap());
     let n = claim(&dir);
     let record = json!({

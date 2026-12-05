@@ -632,11 +632,13 @@ fn oversized_record_ends_the_process() {
 #[test]
 fn interrupt_ack_is_not_settlement() {
     let script = format!(
-        "{INIT}\n{}{}\n{}{}\n### sleep 200\n{}\n{}\n### eof",
+        "{INIT}\n{}{}\n{}{}\n{}{}\n{}\n{}\n### eof",
         prompt_in("long"),
         state("running"),
         control_in("int", json!({"subtype": "interrupt"})),
         ack("int", json!({"still_queued": []})),
+        control_in("resume", json!({"subtype": "set_model", "model": "haiku"})),
+        ack("resume", Value::Null),
         result("aborted_streaming", true),
         state("idle"),
     );
@@ -644,12 +646,12 @@ fn interrupt_ack_is_not_settlement() {
     resolve(h.agent().prompt("long".into())).unwrap();
     assert_eq!(h.take(2), ["Ready(1)", "RunStarted"]);
     resolve(h.agent().interrupt()).unwrap();
-    h.quiet(Duration::from_millis(100));
     assert_eq!(
         resolve(h.agent().prompt("next".into())),
         Err(Error::Busy),
         "the run is still going after the acknowledgement"
     );
+    resolve(h.agent().set_model("haiku".into())).unwrap();
     assert_eq!(
         h.take(2),
         [

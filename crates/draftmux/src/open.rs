@@ -931,6 +931,8 @@ cat > /dev/null
             Ok(Opencode {
                 program: crate::opencode::fake_server(),
                 vars: vec![
+                    #[cfg(windows)]
+                    ("SystemRoot".into(), std::env::var_os("SystemRoot").unwrap()),
                     ("FAKE_OPENCODE_SCRIPT".into(), path.clone().into()),
                     ("FAKE_OPENCODE_RECORD".into(), record.clone().into()),
                 ],

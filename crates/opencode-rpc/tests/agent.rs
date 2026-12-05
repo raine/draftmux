@@ -45,8 +45,10 @@ fn command(dir: &TempDir, scripts: &[&str], spawns: Arc<AtomicUsize>) -> Command
     Arc::new(move || {
         let n = spawns.fetch_add(1, Ordering::SeqCst);
         let mut command = Command::new(env!("CARGO_BIN_EXE_fake-opencode"));
+        command.env_clear();
+        #[cfg(windows)]
+        command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
         command
-            .env_clear()
             .env("FAKE_OPENCODE_SCRIPT", &paths[n])
             .env("FAKE_OPENCODE_RECORD", record.with_extension(n.to_string()))
             .env("OPENCODE_SERVER_PASSWORD", "stale");
