@@ -242,7 +242,6 @@ impl Decoder {
 
 #[cfg(test)]
 mod tests {
-    use draftmux_agent::generation::Oneshot as _;
     use serde_json::json;
 
     use super::*;
@@ -463,6 +462,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_request_runs_on_a_copy_that_is_gone_afterwards() {
+        use draftmux_agent::generation::Oneshot as _;
+
         let drafts = tempfile::tempdir().unwrap();
         let parent = tempfile::tempdir().unwrap();
         let session_file = drafts.path().join("s.jsonl");
