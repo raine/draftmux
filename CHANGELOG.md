@@ -1,17 +1,18 @@
 # Changelog
 
-## Unreleased
+## v0.9.0 (2026-12-05)
 
-- New: Draft with Google Antigravity's `agy`. Hand drafts off with `/draftmux`,
-  or draft other sessions on it via Backend in Settings or `--backend agy`.
-  Uses a summary hand-off; `draftmux skill install` covers `agy` too. See the
-  README.
-- New: Draft with opencode 2 or later. Hand drafts off with `@draftmux` to
-  continue in an archived fork of your session. Settings › Agent adds OpenCode
-  model settings, and `draftmux skill install` covers opencode too. See the
-  README.
-- New: Switch a blank draft or opened file to pi, Claude Code, Antigravity or
-  OpenCode from the agent name above the chat.
+- New: Draft with Google Antigravity's `agy` 1.5.0 or later. Use `/draftmux` in
+  `agy`, or choose Antigravity in Settings for a pi or Claude Code draft.
+  Hand-offs to or from Antigravity start from a summary.
+- New: Draft with opencode 2 or later. Use `@draftmux` to continue in an
+  archived fork that leaves your original session untouched. Settings › Agent
+  lets you choose separate OpenCode models for drafting and selection actions.
+- New: Switch agents on a blank draft or a file opened for editing. Click the
+  agent name above the chat to start a new conversation with another installed
+  agent. Your draft text stays as it is.
+- Fix: When you attach selections to a chat message, the hint names the agent
+  that will edit them instead of always saying pi.
 
 ## v0.8.0 (2026-11-27)
 
