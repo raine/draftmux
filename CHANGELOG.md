@@ -2,22 +2,16 @@
 
 ## Unreleased
 
-- New: A blank draft or a file opened for editing can switch to any agent
-  Draftmux can run: pi, Claude Code, Antigravity or OpenCode. Click the agent
-  name above the chat and pick one from the menu.
-- New: Draft on Google Antigravity's `agy` by setting Backend to Antigravity in
-  Settings or passing `--backend agy`. Antigravity drafts start from a summary
-  hand-off, edit only the draft, and support the model and thinking picker,
-  compaction and selection actions. See the README.
-- New: Hand drafts off from opencode with `@draftmux` and polish them in
-  Draftmux. Each draft continues your conversation in an archived fork of the
-  session, and `draftmux skill install` covers opencode too. Needs opencode 2
-  or later; see the README for how Draftmux finds it. Settings › Agent has an
-  OpenCode section for the drafting and selection models, per directory too.
-- New: Hand drafts off from Google Antigravity's `agy` with `/draftmux`, and
-  read them back the same way. agy hands off a summary, and the draft runs on
-  Antigravity unless Settings or `--backend` pick another agent.
-  `draftmux skill install` now installs the skill for agy too.
+- New: Draft with Google Antigravity's `agy`. Hand drafts off with `/draftmux`,
+  or draft other sessions on it via Backend in Settings or `--backend agy`.
+  Uses a summary hand-off; `draftmux skill install` covers `agy` too. See the
+  README.
+- New: Draft with opencode 2 or later. Hand drafts off with `@draftmux` to
+  continue in an archived fork of your session. Settings › Agent adds OpenCode
+  model settings, and `draftmux skill install` covers opencode too. See the
+  README.
+- New: Switch a blank draft or opened file to pi, Claude Code, Antigravity or
+  OpenCode from the agent name above the chat.
 
 ## v0.8.0 (2026-11-27)
 
