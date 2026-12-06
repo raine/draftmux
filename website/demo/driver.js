@@ -1,7 +1,7 @@
 // Plays the scene for the landing page, which embeds it as index.html?web.
 // The page sends { demo: 'play' | 'pause' | 'seek', t } and gets { demo:
 // 'state', t, playing, start, duration, ready, chapters } back on every frame
-// and change. chapters lists the scene's segments as { label, start, end }. Without ?web (in the scenecast player or a render) this does
+// and change. chapters lists the scene's segments as { label, start, end }. Without ?web (in the scenemux player or a render) this does
 // nothing.
 (() => {
   if (!new URLSearchParams(location.search).has('web')) return;
