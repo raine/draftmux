@@ -231,6 +231,30 @@ fn file_inline_html_styles_markdown_text() {
 }
 
 #[test]
+fn image_valign_aligns_it_like_align() {
+    let align = |markdown: &str| {
+        let doc = github::parse_file(markdown);
+        format!("{doc:?}")
+            .split("align: ")
+            .nth(1)
+            .map(|rest| rest.split([',', ' ']).next().unwrap_or_default().to_owned())
+    };
+    let middle = Some("Middle".to_owned());
+    assert_eq!(
+        align("<p><img src=\"i.png\" valign=\"middle\"> x</p>\n"),
+        middle
+    );
+    assert_eq!(
+        align("<p><img src=\"i.png\" align=\"middle\" valign=\"top\"> x</p>\n"),
+        middle
+    );
+    assert_eq!(
+        align("<p><img src=\"i.png\"> x</p>\n"),
+        Some("Baseline".to_owned())
+    );
+}
+
+#[test]
 fn file_html_whitespace_collapses() {
     insta::assert_snapshot!(file_snapshot(
         "<p>\n  one\n    two&nbsp;&nbsp;three <em> four </em>\n  five<br/>\n  six<br>\n</p>\n"

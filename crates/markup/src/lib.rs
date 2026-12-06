@@ -192,7 +192,8 @@ pub struct Image {
     pub light: Option<String>,
     pub width: Option<Dimension>,
     pub height: Option<Dimension>,
-    /// The `align` attribute's vertical alignment against the line.
+    /// The `align` (or `valign`) attribute's vertical alignment against
+    /// the line.
     pub align: VAlign,
 }
 

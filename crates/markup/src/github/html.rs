@@ -932,7 +932,13 @@ impl Walk<'_> {
             light: None,
             width: img.attr("width").and_then(Dimension::parse),
             height: img.attr("height").and_then(Dimension::parse),
-            align: match img.attr("align").map(str::to_ascii_lowercase).as_deref() {
+            // Browsers apply `valign` to an image as they do `align`.
+            align: match img
+                .attr("align")
+                .or_else(|| img.attr("valign"))
+                .map(|align| align.trim().to_ascii_lowercase())
+                .as_deref()
+            {
                 Some("middle" | "absmiddle" | "center") => VAlign::Middle,
                 Some("top" | "texttop") => VAlign::Top,
                 Some("bottom" | "absbottom") => VAlign::Bottom,

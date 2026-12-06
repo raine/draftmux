@@ -4,7 +4,7 @@ expression: file_snapshot(readme)
 ---
 div Center
   heading 1
-    "" image=design-system/favicon.svg width=Pixels(48) -> design-system/favicon.svg
+    "" image=design-system/favicon.svg width=Pixels(48) align=Middle -> design-system/favicon.svg
     " Open Habitat"
 div Center
   paragraph

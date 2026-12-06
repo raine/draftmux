@@ -2258,6 +2258,15 @@ impl<'a> Renderer<'a> {
                 at += part.len();
             }
         }
+        // Text beside a picture aligned to its middle centers on it, its
+        // baseline half an x-height (about 0.26em) below the picture's
+        // middle. A centered line puts the baseline about 0.355em below
+        // its middle, so the margin lifts the text by the difference.
+        let middle = spans.iter().any(|span| {
+            span.image
+                .as_deref()
+                .is_some_and(|image| matches!(image.align, VAlign::Middle))
+        });
         let children = items
             .into_iter()
             .map(|item| match item {
@@ -2280,6 +2289,7 @@ impl<'a> Renderer<'a> {
                     div()
                         .min_w_0()
                         .when(trailing, |this| this.pr(space))
+                        .when(middle, |this| this.self_center().mb(self.em() * 0.19))
                         .child(text)
                         .into_any_element()
                 }
