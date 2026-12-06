@@ -288,3 +288,10 @@ fn comments_keep_html_as_written() {
         [markup::Block::Html(html.trim_end().to_owned())]
     );
 }
+
+#[test]
+fn image_without_alt_text_shows_its_file_name() {
+    insta::assert_snapshot!(snapshot(
+        "![](docs/shot%201.png?raw=true) and ![ ](https://x.io/a.png) and ![alt](b.png)\n"
+    ));
+}

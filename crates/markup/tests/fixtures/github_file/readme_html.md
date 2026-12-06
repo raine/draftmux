@@ -65,3 +65,5 @@ Hidden until opened.
 </details>
 
 Inline <kbd>Ctrl</kbd> and <sub>small</sub> and a <a href="https://example.com">link</a> and ![logo](logo.png).
+
+A screenshot without alt text: ![](docs/assets/readme/shot%201.png).

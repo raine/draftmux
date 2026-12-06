@@ -39,7 +39,7 @@ impl ImageBase {
     /// repository.
     fn resolve(&self, src: &str) -> Option<PathBuf> {
         let path = src.split(['?', '#']).next().unwrap_or_default();
-        let path = percent_decode(path);
+        let path = markup::percent_decode(path);
         let (mut resolved, path) = match path.strip_prefix('/') {
             Some(path) => (self.root.clone(), path.to_owned()),
             None => (self.dir.clone(), path),
@@ -59,30 +59,6 @@ impl ImageBase {
     }
 }
 
-/// `path` with `%XX` escapes decoded, as a browser requests it.
-fn percent_decode(path: &str) -> String {
-    let bytes = path.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut ix = 0;
-    while ix < bytes.len() {
-        let hex = bytes
-            .get(ix + 1..ix + 3)
-            .and_then(|hex| std::str::from_utf8(hex).ok())
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match (bytes[ix], hex) {
-            (b'%', Some(byte)) => {
-                out.push(byte);
-                ix += 3;
-            }
-            (byte, _) => {
-                out.push(byte);
-                ix += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// What `src` loads from: a web address, or a file under `base`.
 pub(crate) fn resource(src: &str, base: Option<&ImageBase>) -> Option<Resource> {
     let scheme = src
@@ -98,18 +74,9 @@ pub(crate) fn resource(src: &str, base: Option<&ImageBase>) -> Option<Resource> 
 /// What stands in for a picture that can't load: its alt text, or the
 /// file name its `src` ends with, so the picture never vanishes.
 pub(crate) fn fallback_text(alt: &str, src: &str) -> String {
-    if !alt.trim().is_empty() {
-        return alt.to_owned();
-    }
-    let path = src.split(['?', '#']).next().unwrap_or_default();
-    let name = path
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or_default();
-    match name.is_empty() {
-        true => src.to_owned(),
-        false => percent_decode(name),
+    match alt.trim().is_empty() {
+        true => markup::file_name(src),
+        false => alt.to_owned(),
     }
 }
 

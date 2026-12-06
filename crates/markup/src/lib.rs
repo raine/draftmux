@@ -227,6 +227,45 @@ pub struct SpanStyle {
 
 /// Appends `text` to `out`, extending the last span when its style and link
 /// match.
+/// The file name `url` ends with, decoded, which names an image that has
+/// no alt text; `url` itself when it names no file.
+pub fn file_name(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let name = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    match name.is_empty() {
+        true => url.to_owned(),
+        false => percent_decode(name),
+    }
+}
+
+/// `path` with its `%XX` escapes decoded, as a browser requests it.
+pub fn percent_decode(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut ix = 0;
+    while ix < bytes.len() {
+        let hex = bytes
+            .get(ix + 1..ix + 3)
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match (bytes[ix], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                ix += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                ix += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn push_span(out: &mut Vec<Span>, text: &str, style: SpanStyle, link: Option<&str>) {
     if text.is_empty() {
         return;

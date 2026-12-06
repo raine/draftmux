@@ -386,7 +386,27 @@ impl<'s> Walk<'s> {
                 }
                 // Images are not loaded; the alt text links to the image unless
                 // an enclosing link already applies, as with linked badges.
-                NodeValue::Link(target) | NodeValue::Image(target) => {
+                // Without alt text, the file name stands in, so the image
+                // never vanishes.
+                NodeValue::Image(target) => {
+                    let link = Some(link.unwrap_or(&target.url));
+                    let mut alt = Inline::default();
+                    self.collect_spans(node, style, link, cell, &mut alt);
+                    if alt.spans.iter().all(|span| span.text.trim().is_empty()) {
+                        let name = crate::file_name(&target.url);
+                        push_span(&mut out.spans, &name, leaf_style, link);
+                        if self.mapped {
+                            let source = self.inline_range(node, cell);
+                            out.pieces.whole(&name, source, self.source);
+                        }
+                    } else {
+                        for span in alt.spans {
+                            push_span(&mut out.spans, &span.text, span.style, span.link.as_deref());
+                        }
+                        out.pieces.append(alt.pieces);
+                    }
+                }
+                NodeValue::Link(target) => {
                     let link = Some(link.unwrap_or(&target.url));
                     self.collect_spans(node, style, link, cell, out)
                 }

@@ -1,0 +1,10 @@
+---
+source: crates/markup/tests/github.rs
+expression: "snapshot(\"![](docs/shot%201.png?raw=true) and ![ ](https://x.io/a.png) and ![alt](b.png)\\n\")"
+---
+paragraph
+  "shot 1.png" -> docs/shot%201.png?raw=true
+  " and "
+  "a.png" -> https://x.io/a.png
+  " and "
+  "alt" -> b.png

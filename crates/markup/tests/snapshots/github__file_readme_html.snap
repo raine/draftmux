@@ -62,3 +62,7 @@ paragraph
   " and "
   "logo" image=logo.png -> logo.png
   "."
+paragraph
+  "A screenshot without alt text: "
+  "" image=docs/assets/readme/shot%201.png -> docs/assets/readme/shot%201.png
+  "."
