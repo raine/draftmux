@@ -95,6 +95,24 @@ pub(crate) fn resource(src: &str, base: Option<&ImageBase>) -> Option<Resource> 
     }
 }
 
+/// What stands in for a picture that can't load: its alt text, or the
+/// file name its `src` ends with, so the picture never vanishes.
+pub(crate) fn fallback_text(alt: &str, src: &str) -> String {
+    if !alt.trim().is_empty() {
+        return alt.to_owned();
+    }
+    let path = src.split(['?', '#']).next().unwrap_or_default();
+    let name = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    match name.is_empty() {
+        true => src.to_owned(),
+        false => percent_decode(name),
+    }
+}
+
 thread_local! {
     static LOADING: Cell<bool> = const { Cell::new(false) };
 }
@@ -202,6 +220,7 @@ pub(crate) struct HtmlImage {
     pub id: ElementId,
     pub resource: Option<Resource>,
     pub image: Image,
+    /// Shown when the picture can't load ([`fallback_text`]).
     pub alt: SharedString,
     /// Opened on click.
     pub link: Option<SharedString>,
@@ -335,6 +354,16 @@ mod tests {
         assert_eq!(resource("x.png", None), None);
         assert_eq!(resource("data:image/png;base64,AA", Some(&base)), None);
         assert_eq!(resource("file:///etc/x.png", Some(&base)), None);
+    }
+
+    #[test]
+    fn falls_back_to_the_alt_text_or_file_name() {
+        assert_eq!(fallback_text("Logo", "a/logo.png"), "Logo");
+        assert_eq!(
+            fallback_text("", "docs/shot%201.png?raw=true"),
+            "shot 1.png"
+        );
+        assert_eq!(fallback_text(" ", "https://x.io/badge/"), "badge");
     }
 
     #[test]

@@ -2321,7 +2321,7 @@ impl<'a> Renderer<'a> {
             id: self.id(),
             resource: image::resource(picture.source(style.dark), style.image_base.as_ref()),
             image: picture.clone(),
-            alt: span.text.clone().into(),
+            alt: image::fallback_text(&span.text, &picture.src).into(),
             link: span
                 .link
                 .as_deref()
