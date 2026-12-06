@@ -1,0 +1,12 @@
+---
+source: crates/markup/tests/github.rs
+expression: "file_snapshot(\"<details>\\n<summary>Closed</summary>\\n\\nhidden\\n\\n</details>\\n\\n\\\n         <details open>\\n<summary><b>Open</b></summary>\\n\\nshown\\n\\n</details>\\n\")"
+---
+paragraph
+  "▸ "
+  "Closed"
+paragraph
+  "▾ "
+  "Open" strong
+paragraph
+  "shown"

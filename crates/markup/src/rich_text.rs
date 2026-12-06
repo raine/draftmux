@@ -147,6 +147,7 @@ fn text_span(text: &str, strong: bool) -> Span {
             ..SpanStyle::default()
         },
         link: None,
+        image: None,
     }
 }
 
@@ -193,7 +194,9 @@ fn html_blocks(out: &mut String, blocks: &[Block]) {
             }
             Block::Table(table) => html_table(out, table),
             Block::Rule => out.push_str("<hr>"),
-            Block::Alert { .. } | Block::Html(_) => unreachable!("pasted replaces {block:?}"),
+            Block::Alert { .. } | Block::Html(_) | Block::Div { .. } | Block::Grid(_) => {
+                unreachable!("pasted replaces {block:?}")
+            }
         }
     }
 }
@@ -356,7 +359,9 @@ fn rtf_blocks(out: &mut String, blocks: &[Block], indent: u32) {
                 )
                 .unwrap();
             }
-            Block::Alert { .. } | Block::Html(_) => unreachable!("pasted replaces {block:?}"),
+            Block::Alert { .. } | Block::Html(_) | Block::Div { .. } | Block::Grid(_) => {
+                unreachable!("pasted replaces {block:?}")
+            }
         }
     }
 }

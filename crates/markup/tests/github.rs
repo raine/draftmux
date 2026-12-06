@@ -201,3 +201,90 @@ fn rule_and_html() {
 fn empty_document() {
     insta::assert_snapshot!(snapshot(""));
 }
+
+/// The outline of a repository file, as GitHub renders it.
+fn file_snapshot(markdown: &str) -> String {
+    outline(&github::parse_file(markdown))
+}
+
+#[test]
+fn file_readme_html() {
+    let readme = include_str!("fixtures/github_file/readme_html.md");
+    insta::assert_snapshot!(file_snapshot(readme));
+}
+
+#[test]
+fn file_html_blocks_hold_markdown_between_blank_lines() {
+    insta::assert_snapshot!(file_snapshot(
+        "<div align=\"right\">\n\n**bold** and [link](https://a.example)\n\n</div>\n\n\
+         <div>\n**not markdown** here\n</div>\n"
+    ));
+}
+
+#[test]
+fn file_inline_html_styles_markdown_text() {
+    insta::assert_snapshot!(file_snapshot(
+        "Press <kbd>Ctrl</kbd>+<kbd>C</kbd>, <ins>underlined *and em*</ins>, \
+         <b>bold</b><br>next line, <a href=\"https://a.example\">a <i>link</i></a> \
+         and <img src=\"i.png\" alt=\"inline\" width=\"20\" align=\"middle\">.\n"
+    ));
+}
+
+#[test]
+fn file_html_whitespace_collapses() {
+    insta::assert_snapshot!(file_snapshot(
+        "<p>\n  one\n    two&nbsp;&nbsp;three <em> four </em>\n  five<br/>\n  six<br>\n</p>\n"
+    ));
+}
+
+#[test]
+fn file_html_lists_pre_rules_and_quotes() {
+    insta::assert_snapshot!(file_snapshot(
+        "<ol start=\"3\">\n<li>three\n<li>four</li>\n</ol>\n\n\
+         <pre>\n  keep   this &lt;b&gt;\n</pre>\n\n<hr>\n\n<blockquote>quoted</blockquote>\n"
+    ));
+}
+
+#[test]
+fn file_html_tables() {
+    insta::assert_snapshot!(file_snapshot(
+        "<table>\n<thead><tr><th>Name</th><th align=\"right\">Size</th></tr></thead>\n\
+         <tbody>\n<tr valign=\"top\"><td colspan=\"2\">wide</td></tr>\n\
+         <tr><td>a<td>b\n</tbody>\n</table>\n"
+    ));
+}
+
+#[test]
+fn file_picture_sources_pick_the_color_scheme() {
+    insta::assert_snapshot!(file_snapshot(
+        "<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"dark.png\">\n  \
+         <source media=\"(prefers-color-scheme: light)\" srcset=\"light.png 1x, light@2x.png 2x\">\n  \
+         <img alt=\"Logo\" src=\"fallback.png\" height=\"40\">\n</picture>\n"
+    ));
+}
+
+#[test]
+fn file_details_show_only_the_summary_until_open() {
+    insta::assert_snapshot!(file_snapshot(
+        "<details>\n<summary>Closed</summary>\n\nhidden\n\n</details>\n\n\
+         <details open>\n<summary><b>Open</b></summary>\n\nshown\n\n</details>\n"
+    ));
+}
+
+#[test]
+fn file_html_drops_unsafe_markup() {
+    insta::assert_snapshot!(file_snapshot(
+        "<script>alert(1)</script>\n\n<style>p { color: red }</style>\n\n\
+         <a href=\"javascript:alert(1)\">no link</a> <img src=\"data:image/png;base64,AA\" alt=\"no image\">\n\n\
+         <center><font color=\"red\">kept text</font></center>\n"
+    ));
+}
+
+#[test]
+fn comments_keep_html_as_written() {
+    let html = "<p align=\"center\">\n  <b>bold</b>\n</p>\n";
+    assert_eq!(
+        github::parse(html).blocks,
+        [markup::Block::Html(html.trim_end().to_owned())]
+    );
+}

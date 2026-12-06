@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 draftmux-ui = { path = "../ui" }
 editor = { path = "../editor" }
+futures = "0.3"
 gpui.workspace = true
 markup = { path = "../markup" }
 

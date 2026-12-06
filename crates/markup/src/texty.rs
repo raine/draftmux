@@ -112,6 +112,9 @@ impl Delta {
                 }
                 Block::Heading { .. } => unreachable!("slack::posted replaces headings"),
                 Block::Table(_) => unreachable!("slack::posted replaces tables"),
+                Block::Div { .. } | Block::Grid(_) => {
+                    unreachable!("only GitHub files lay out HTML")
+                }
             }
         }
     }

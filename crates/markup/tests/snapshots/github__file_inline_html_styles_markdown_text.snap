@@ -1,0 +1,20 @@
+---
+source: crates/markup/tests/github.rs
+expression: "file_snapshot(\"Press <kbd>Ctrl</kbd>+<kbd>C</kbd>, <ins>underlined *and em*</ins>, \\\n         <b>bold</b><br>next line, <a href=\\\"https://a.example\\\">a <i>link</i></a> \\\n         and <img src=\\\"i.png\\\" alt=\\\"inline\\\" width=\\\"20\\\" align=\\\"middle\\\">.\\n\")"
+---
+paragraph
+  "Press "
+  "Ctrl" code
+  "+"
+  "C" code
+  ", "
+  "underlined " underline
+  "and em" emph+underline
+  ", "
+  "bold" strong
+  "\nnext line, "
+  "a " -> https://a.example
+  "link" emph -> https://a.example
+  " and "
+  "inline" image=i.png width=Pixels(20) align=Middle -> i.png
+  "."

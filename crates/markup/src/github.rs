@@ -3,7 +3,10 @@
 //! Follows GitHub's comment rendering: single newlines inside a paragraph are
 //! line breaks, HTML comments are hidden, and other HTML is kept literally.
 //! The `file` parsers render a file in a repository, such as README.md, where
-//! a single newline is a space.
+//! a single newline is a space and HTML renders as GitHub renders it
+//! ([`html`]).
+
+mod html;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,25 +21,26 @@ use crate::{
 };
 
 pub fn parse(markdown: &str) -> Document {
-    Walk::new(markdown, false, "\n").document().0
+    Walk::new(markdown, false, false).document().0
 }
 
 /// [`parse`], with where each block and run of text came from in
 /// `markdown`.
 pub fn parse_mapped(markdown: &str) -> (Document, SourceMap) {
-    Walk::new(markdown, true, "\n").document()
+    Walk::new(markdown, true, false).document()
 }
 
 /// [`parse`] as GitHub renders a file in a repository: a single newline
-/// inside a paragraph is a space. Hard breaks still break the line.
+/// inside a paragraph is a space, and HTML renders. Hard breaks still break
+/// the line.
 pub fn parse_file(markdown: &str) -> Document {
-    Walk::new(markdown, false, " ").document().0
+    Walk::new(markdown, false, true).document().0
 }
 
 /// [`parse_file`], with where each block and run of text came from in
 /// `markdown`.
 pub fn parse_file_mapped(markdown: &str) -> (Document, SourceMap) {
-    Walk::new(markdown, true, " ").document()
+    Walk::new(markdown, true, true).document()
 }
 
 /// The edit that checks or unchecks the task list item at `path` in
@@ -71,6 +75,8 @@ struct Walk<'s> {
     mapped: bool,
     /// What a single newline inside a paragraph renders as.
     soft_break: &'static str,
+    /// HTML renders instead of showing as written.
+    html: bool,
     /// Byte offset of each line's start.
     lines: Vec<usize>,
     /// Character references decoded so far.
@@ -82,10 +88,14 @@ struct Walk<'s> {
 struct Inline {
     spans: Vec<Span>,
     pieces: Pieces,
+    /// Inline HTML elements open at this point of a paragraph.
+    open: html::OpenTags,
 }
 
 impl<'s> Walk<'s> {
-    fn new(source: &'s str, mapped: bool, soft_break: &'static str) -> Self {
+    /// A walk of `source` as a comment, or with `file` as a repository
+    /// file.
+    fn new(source: &'s str, mapped: bool, file: bool) -> Self {
         let lines = if mapped {
             std::iter::once(0)
                 .chain(source.match_indices('\n').map(|(ix, _)| ix + 1))
@@ -96,7 +106,8 @@ impl<'s> Walk<'s> {
         Walk {
             source,
             mapped,
-            soft_break,
+            soft_break: if file { " " } else { "\n" },
+            html: file,
             lines,
             entities: RefCell::default(),
         }
@@ -110,6 +121,9 @@ impl<'s> Walk<'s> {
     }
 
     fn blocks<'a>(&self, parent: &'a AstNode<'a>) -> (Vec<Block>, Vec<Node>) {
+        if self.html {
+            return self.html_blocks(parent);
+        }
         parent
             .children()
             .filter_map(|node| self.block(node))
@@ -273,9 +287,15 @@ impl<'s> Walk<'s> {
         out: &mut Inline,
     ) {
         for node in parent.children() {
+            // Inline HTML elements open here style the text too.
+            let merged = out.open.last().map(|(_, open)| open.over(style, link));
+            let (leaf_style, leaf_link) = match &merged {
+                Some((style, link)) => (*style, link.as_deref()),
+                None => (style, link),
+            };
             match &node.data().value {
                 NodeValue::Text(text) => {
-                    push_span(&mut out.spans, text, style, link);
+                    push_span(&mut out.spans, text, leaf_style, leaf_link);
                     if self.mapped {
                         let decode = |reference: &str| self.decode(reference);
                         let lex = Lex {
@@ -292,7 +312,7 @@ impl<'s> Walk<'s> {
                         NodeValue::SoftBreak => self.soft_break,
                         _ => "\n",
                     };
-                    push_span(&mut out.spans, text, style, link);
+                    push_span(&mut out.spans, text, leaf_style, leaf_link);
                     if self.mapped {
                         let source = self.inline_range(node, cell);
                         out.pieces.whole(text, source, self.source);
@@ -301,17 +321,43 @@ impl<'s> Walk<'s> {
                 NodeValue::Code(code) => {
                     let code_style = SpanStyle {
                         code: true,
-                        ..style
+                        ..leaf_style
                     };
-                    push_span(&mut out.spans, &code.literal, code_style, link);
+                    push_span(&mut out.spans, &code.literal, code_style, leaf_link);
                     if self.mapped {
                         let source = self.inline_range(node, cell);
                         self.code_span(&code.literal, code.num_backticks, source, cell, out);
                     }
                 }
+                NodeValue::HtmlInline(html) if self.html => {
+                    let source = self.inline_range(node, cell);
+                    self.inline_html(html, source, style, link, out);
+                }
+                NodeValue::Image(target) if self.html => {
+                    let mut alt = Inline::default();
+                    self.collect_spans(node, SpanStyle::default(), None, cell, &mut alt);
+                    let text = alt.spans.iter().map(|span| span.text.as_str()).collect();
+                    let url = target.url.to_string();
+                    out.spans.push(Span {
+                        text,
+                        style: leaf_style,
+                        // GitHub links an image to itself unless it is in a
+                        // link.
+                        link: Some(leaf_link.unwrap_or(&url).to_owned()),
+                        image: Some(Box::new(crate::Image {
+                            src: url,
+                            dark: None,
+                            light: None,
+                            width: None,
+                            height: None,
+                            align: crate::VAlign::Baseline,
+                        })),
+                    });
+                    out.pieces.append(alt.pieces);
+                }
                 NodeValue::HtmlInline(html) if is_html_comment(html) => {}
                 NodeValue::HtmlInline(html) => {
-                    push_span(&mut out.spans, html, style, link);
+                    push_span(&mut out.spans, html, leaf_style, leaf_link);
                     if self.mapped {
                         let source = self.inline_range(node, cell);
                         out.pieces.lexed(html, source, self.source, Lex::EXACT);
@@ -575,5 +621,6 @@ fn plain(text: String) -> Span {
         text,
         style: SpanStyle::default(),
         link: None,
+        image: None,
     }
 }

@@ -1,0 +1,64 @@
+---
+source: crates/markup/tests/github.rs
+expression: file_snapshot(readme)
+---
+div Center
+  heading 1
+    "" image=design-system/favicon.svg width=Pixels(48) -> design-system/favicon.svg
+    " Open Habitat"
+div Center
+  paragraph
+    "License: MIT" image=https://img.shields.io/badge/license-MIT-blue.svg -> LICENSE
+    " "
+    "Latest release" image=https://img.shields.io/github/v/release/Open-Habitat/open-habitat?include_prereleases&label=release -> https://github.com/Open-Habitat/open-habitat/releases
+    " "
+    "Server: Ubuntu 24.04" image=https://img.shields.io/badge/server-Ubuntu%2024.04-E95420 -> https://img.shields.io/badge/server-Ubuntu%2024.04-E95420
+div Center
+  paragraph
+    "Coding agents on a server for everyone on your team. No terminal required." strong
+    "\nOpen Habitat gives everyone on your team a real coding agent with its own Linux account, in a browser tab.\nOne person sets up one server. Everyone else signs in and gets to work, with nothing to install."
+div Center
+  heading 3
+    "Install on your server" underline -> #install
+div Center
+  paragraph
+    "A conversation with an agent in Open Habitat" image=docs/assets/readme/hero.png width=Pixels(960) -> docs/assets/readme/hero.png
+heading 2
+  "Why"
+paragraph
+  "It is a starting point, and you are in control." strong
+  " This is your Linux server, not somebody's platform."
+heading 2
+  "Features"
+grid
+  row
+    td None Middle span=1 width=Percent(50)
+      heading 3
+        "A real agent, not a chatbot"
+      paragraph
+        "Each person's agent works in their own Linux account on your server, with a shell, files, Git and the command line."
+    td None Middle span=1 width=Percent(50)
+      paragraph
+        "An agent running commands" image=docs/assets/readme/agent-at-work.png width=Percent(100) -> docs/assets/readme/agent-at-work.png
+  row
+    td None Middle span=1 width=Percent(50)
+      paragraph
+        "On a phone" image=docs/assets/readme/phone.png width=Percent(100) -> docs/assets/readme/phone.png
+    td None Middle span=1 width=Percent(50)
+      heading 3
+        "Works on any device"
+      paragraph
+        "Open a browser tab. "
+        "Nothing" emph
+        " to install."
+paragraph
+  "▸ "
+  "More details"
+paragraph
+  "Inline "
+  "Ctrl" code
+  " and small and a "
+  "link" -> https://example.com
+  " and "
+  "logo" image=logo.png -> logo.png
+  "."

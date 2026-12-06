@@ -12,6 +12,7 @@ use gpui::{
 use markup::Document;
 
 use crate::markup_view::{self, Marks, Redline, RedlineColors, SelectBody};
+use draftmux_markup_view::ImageBase;
 use draftmux_markup_view::block_cache::BlockCache;
 use draftmux_ui::inline_text::{HunkClick, MarkHandlers};
 use draftmux_ui::selectable::{self, TextSelection};
@@ -23,6 +24,8 @@ pub(super) struct Preview {
     pub copied_field: Option<String>,
     pub copied_task: gpui::Task<()>,
     pub target: Option<Target>,
+    /// Where the relative image paths of the draft's linked file lead.
+    pub image_base: Option<ImageBase>,
     pub selection: Entity<TextSelection>,
     /// The selection while a redline shows: its text isn't the draft's, so
     /// selecting it leaves the editor alone.
@@ -519,6 +522,7 @@ impl Preview {
             (Some(doc), Some(target)) if !doc.blocks.is_empty() => {
                 let mut style = markup_view::style(target, theme.dark).zoomed(theme.zoom);
                 style.redline = redline.clone();
+                style.image_base = self.image_base.clone();
                 let preview = cx.entity().downgrade();
                 style.on_task = Some(Rc::new(move |path, _, cx| {
                     preview

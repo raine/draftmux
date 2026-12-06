@@ -50,6 +50,7 @@ use crate::markup_view;
 use crate::selection_popover::{SelectionPopover, SelectionPopoverEvent};
 use crate::source_map::SourceMap;
 use crate::update::{self, Updater};
+use draftmux_markup_view::ImageBase;
 use draftmux_ui::file_watch;
 use draftmux_ui::menu::{MenuItem, menu_panel};
 use draftmux_ui::scrollbar::{ScrollbarState, Source, scrollbar};
@@ -1318,11 +1319,11 @@ impl Chrome {
     }
 
     fn set_preview(&mut self, preview: Option<Document>, cx: &mut Context<Self>) {
-        let target = self
-            .session
-            .drafts()
-            .current()
-            .map(|draft| draft.meta.target);
+        let current = self.session.drafts().current();
+        let target = current.map(|draft| draft.meta.target);
+        let image_base = current
+            .and_then(|draft| draft.meta.file.as_ref())
+            .and_then(|file| ImageBase::for_file(&file.path));
         let file_hint = target == Some(Target::Github)
             && self
                 .session
@@ -1344,6 +1345,11 @@ impl Chrome {
             this.copied_task = Task::ready(());
             this.document = preview;
             this.target = target;
+            if this.image_base != image_base {
+                // Images drawn from the old paths have other sizes.
+                this.cache.clear();
+                this.image_base = image_base;
+            }
             this.file_hint = file_hint;
             cx.notify();
         });
@@ -2371,6 +2377,7 @@ fn new_preview(
         copied_field: None,
         copied_task: Task::ready(()),
         target: None,
+        image_base: None,
         _selections: [
             cx.observe(&selection, |_, _, cx| cx.notify()),
             cx.observe(&redline_selection, |_, _, cx| cx.notify()),

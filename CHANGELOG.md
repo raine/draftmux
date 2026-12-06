@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- New: The GitHub file preview renders HTML the way GitHub does. Centered
+  headings and paragraphs, badges and other images, `<table>` layouts with
+  Markdown in their cells, `<details>`, `<picture>` and inline tags such as
+  `<kbd>` and `<ins>` show as rendered rather than as source. Comments and
+  markup GitHub strips are hidden. Relative image paths load from the linked
+  file's folder, and web images load with the system's curl.
 - Fix: On Linux, the selection popover's comment field takes the keyboard.
   Typing used to go to the draft and replace the selected text.
 

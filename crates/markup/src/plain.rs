@@ -33,6 +33,7 @@ pub fn parse_mapped(text: &str) -> (Document, SourceMap) {
             text: shown.to_owned(),
             style: SpanStyle::default(),
             link: None,
+            image: None,
         }])],
     };
     (doc, SourceMap { blocks })
@@ -48,6 +49,7 @@ mod tests {
                 text: text.to_owned(),
                 style: SpanStyle::default(),
                 link: None,
+                image: None,
             }])],
         }
     }

@@ -8,6 +8,9 @@
 //! what they show.
 
 pub mod block_cache;
+mod image;
+
+pub use image::ImageBase;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -23,7 +26,7 @@ use gpui::{
 };
 use markup::highlight::Token;
 use markup::slack::{CodeLanguage, DiffRole};
-use markup::{AlertKind, Alignment, Block, Document, List, Span, Table};
+use markup::{AlertKind, Alignment, Block, Document, Grid, List, Span, Table, VAlign};
 
 use crate::block_cache::BlockCache;
 use draftmux_ui::assets::{
@@ -133,6 +136,14 @@ pub struct MarkupStyle {
     /// Called with the [`SourceMap`] path of a task list item whose
     /// checkbox is clicked; `None` leaves checkboxes inert.
     pub on_task: Option<TaskClick>,
+    /// Shows the dark variants of pictures that have one.
+    pub dark: bool,
+    /// How much [`MarkupStyle::zoomed`] scaled the style, which images
+    /// follow.
+    pub zoom: f32,
+    /// Where the relative paths of a file's images lead; `None` loads only
+    /// web images.
+    pub image_base: Option<ImageBase>,
 }
 
 /// Toggles the task list item at a [`SourceMap`] path.
@@ -490,6 +501,7 @@ impl MarkupStyle {
             quote_padding: self.quote_padding * zoom,
             table_cell_padding: (pad_x * zoom, pad_y * zoom),
             rule_padding: self.rule_padding * zoom,
+            zoom: self.zoom * zoom,
             ..self
         }
     }
@@ -584,6 +596,9 @@ impl MarkupStyle {
             notes: None,
             redline: None,
             on_task: None,
+            dark,
+            zoom: 1.,
+            image_base: None,
         }
     }
 
@@ -819,6 +834,9 @@ impl MarkupStyle {
             }),
             redline: None,
             on_task: None,
+            dark,
+            zoom: 1.,
+            image_base: None,
         }
     }
 }
@@ -1279,6 +1297,8 @@ struct Renderer<'a> {
     tight_item: bool,
     /// Font size of the heading whose text is being rendered.
     heading_size: Option<Pixels>,
+    /// How the HTML around the text being rendered aligns it.
+    align: Alignment,
     select: Option<SelectBody>,
     /// Selectable paragraphs rendered so far, which numbers the next.
     paragraphs: usize,
@@ -1385,6 +1405,7 @@ impl<'a> Renderer<'a> {
             list_depth: 0,
             tight_item: false,
             heading_size: None,
+            align: Alignment::None,
             select,
             paragraphs: 0,
             path: Vec::new(),
@@ -1588,6 +1609,8 @@ impl<'a> Renderer<'a> {
     }
 
     fn gap_before(&self, block: &Block, prev: Option<&Block>, gap: Pixels) -> Pixels {
+        // A div's own blocks meet its neighbors.
+        let (block, prev) = (edge(block, true), prev.map(|prev| edge(prev, false)));
         // Language code blocks retain their own margin next to quotes and code.
         let separate = |block: &Block| {
             self.style.language_code.is_some() && matches!(block, Block::Code { lang: Some(_), .. })
@@ -1775,6 +1798,13 @@ impl<'a> Renderer<'a> {
                 .py(style.rule_padding)
                 .child(div().h(style.rule_height).bg(style.rule_color))
                 .into_any_element(),
+            Block::Div { align, blocks } => {
+                let outer = std::mem::replace(&mut self.align, *align);
+                let blocks = self.blocks(blocks, style.block_gap);
+                self.align = outer;
+                aligned(div(), *align).children(blocks).into_any_element()
+            }
+            Block::Grid(grid) => self.grid(grid),
             Block::Html(html) => div()
                 .text_color(style.muted_color)
                 .font_family(style.mono_family.clone())
@@ -2102,9 +2132,213 @@ impl<'a> Renderer<'a> {
             .into_any_element()
     }
 
+    /// An HTML table as GitHub lays it out: as wide as its text, or the
+    /// whole width with equal columns when cells hold more than a line or
+    /// ask for a width.
+    fn grid(&mut self, grid: &Grid) -> AnyElement {
+        let style = self.style;
+        let columns = grid.columns().max(1) as u16;
+        let header = grid
+            .rows
+            .first()
+            .is_some_and(|row| !row.is_empty() && row.iter().all(|cell| cell.header));
+        let fill = grid.rows.iter().flatten().any(|cell| {
+            cell.width.is_some()
+                || cell.blocks.iter().any(|block| match block {
+                    Block::Paragraph(spans) => {
+                        spans.iter().any(|span| span.image.is_some())
+                            || spans.iter().map(|span| span.text.len()).sum::<usize>() > 60
+                    }
+                    _ => true,
+                })
+        });
+        let (pad_x, pad_y) = style.table_cell_padding;
+        let mut cells = Vec::new();
+        for (row_ix, row) in grid.rows.iter().enumerate() {
+            // Body rows alternate, starting unshaded.
+            let stripe = match header {
+                true => row_ix > 0 && row_ix % 2 == 0,
+                false => row_ix % 2 == 1,
+            };
+            let mut column = 0;
+            for (cell_ix, cell) in row.iter().enumerate() {
+                let span = cell.colspan.clamp(1, columns.saturating_sub(column).max(1));
+                let align = match cell.align {
+                    Alignment::None if cell.header => Alignment::Center,
+                    align => align,
+                };
+                let outer = std::mem::replace(&mut self.align, align);
+                self.path.extend([row_ix, cell_ix]);
+                let blocks = self.blocks(&cell.blocks, style.block_gap);
+                self.path.truncate(self.path.len() - 2);
+                self.align = outer;
+                let cell_div = aligned(div(), align)
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .map(|this| match cell.valign {
+                        VAlign::Middle => this.justify_center(),
+                        VAlign::Bottom => this.justify_end(),
+                        VAlign::Top | VAlign::Baseline => this.justify_start(),
+                    })
+                    .px(pad_x)
+                    .py(pad_y)
+                    .border_r_1()
+                    .border_b_1()
+                    .border_color(style.border_color)
+                    .when(row_ix == 0, |this| this.border_t_1())
+                    .when(column == 0, |this| this.border_l_1())
+                    .when(stripe, |this| this.bg(style.table_stripe))
+                    .when(cell.header, |this| this.font_weight(style.strong_weight))
+                    .when(span > 1, |this| this.col_span(span))
+                    .children(blocks);
+                cells.push(cell_div);
+                column += span;
+            }
+        }
+        let table = div().grid().children(cells);
+        if fill {
+            return table.w_full().grid_cols(columns).into_any_element();
+        }
+        div()
+            .id(self.id())
+            .when_some(self.scroll_handle(), |div, scroll| {
+                div.track_scroll(&scroll)
+            })
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .flex()
+            .map(|this| match self.align {
+                Alignment::Center => this.justify_center(),
+                Alignment::Right => this.justify_end(),
+                Alignment::None | Alignment::Left => this,
+            })
+            .child(table.flex_none().grid_cols_max_content(columns))
+            .into_any_element()
+    }
+
+    /// Inline content with pictures, wrapped as a browser wraps a line of
+    /// text and images: each run of text, and each picture, in a row that
+    /// wraps, with a new row after each line break.
+    fn picture_text(&mut self, spans: &[Span]) -> AnyElement {
+        enum Item<'s> {
+            /// Spans, and where the first starts in the node's text.
+            Text(Vec<Span>, usize),
+            Picture(&'s Span),
+            Break,
+        }
+        let mut items = Vec::new();
+        let mut at = 0;
+        for span in spans {
+            if span.image.is_some() {
+                items.push(Item::Picture(span));
+                at += span.text.len();
+                continue;
+            }
+            for (ix, part) in span.text.split('\n').enumerate() {
+                if ix > 0 {
+                    items.push(Item::Break);
+                    at += 1;
+                }
+                if part.is_empty() {
+                    continue;
+                }
+                let piece = Span {
+                    text: part.to_owned(),
+                    ..span.clone()
+                };
+                match items.last_mut() {
+                    Some(Item::Text(run, start))
+                        if *start + run.iter().map(|span| span.text.len()).sum::<usize>() == at =>
+                    {
+                        run.push(piece)
+                    }
+                    _ => items.push(Item::Text(vec![piece], at)),
+                }
+                at += part.len();
+            }
+        }
+        let children = items
+            .into_iter()
+            .map(|item| match item {
+                Item::Text(run, start) => {
+                    // A space beside a picture keeps its width, which
+                    // the end of a line of text drops.
+                    let space = self.em() * 0.25;
+                    if run.iter().all(|span| span.text.trim().is_empty()) {
+                        return div().w(space).into_any_element();
+                    }
+                    let trailing = run.last().is_some_and(|span| span.text.ends_with(' '));
+                    let mut segments = self.segments(&run);
+                    for placed in &mut segments {
+                        placed.source = placed.source.start + start..placed.source.end + start;
+                    }
+                    let text = self
+                        .inline(segments)
+                        .blank_line(self.style.blank_line)
+                        .selectable(self.select());
+                    div()
+                        .min_w_0()
+                        .when(trailing, |this| this.pr(space))
+                        .child(text)
+                        .into_any_element()
+                }
+                Item::Picture(span) => self.picture(span),
+                Item::Break => div().w_full().into_any_element(),
+            })
+            .collect::<Vec<_>>();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_end()
+            .map(|this| match self.align {
+                Alignment::Center => this.justify_center(),
+                Alignment::Right => this.justify_end(),
+                Alignment::None | Alignment::Left => this,
+            })
+            .children(children)
+            .into_any_element()
+    }
+
+    /// The font size of the text being rendered.
+    fn em(&self) -> Pixels {
+        self.heading_size.unwrap_or(self.style.text_size)
+    }
+
+    /// An image span's picture.
+    fn picture(&mut self, span: &Span) -> AnyElement {
+        let style = self.style;
+        let picture = span.image.as_deref().expect("an image span");
+        let line_height = match self.heading_size {
+            Some(_) => style.heading_line_height,
+            None => style.line_height,
+        };
+        image::HtmlImage {
+            // A picture on the baseline leaves the line's descent and
+            // half its leading below it: the system font's ascent and
+            // descent are about 0.95em and 0.24em.
+            baseline_gap: self.em() * ((line_height - 1.19) / 2. + 0.24),
+            id: self.id(),
+            resource: image::resource(picture.source(style.dark), style.image_base.as_ref()),
+            image: picture.clone(),
+            alt: span.text.clone().into(),
+            link: span
+                .link
+                .as_deref()
+                .filter(|url| is_openable(url))
+                .map(|url| url.to_owned().into()),
+            zoom: style.zoom,
+            alt_color: style.muted_color,
+        }
+        .into_any_element()
+    }
+
     /// Inline content as one wrapped paragraph; web and mail links open on
     /// click.
     fn text(&mut self, spans: &[Span]) -> AnyElement {
+        if spans.iter().any(|span| span.image.is_some()) {
+            return self.picture_text(spans);
+        }
         let segments = self.segments(spans);
         self.inline(segments)
             .blank_line(self.style.blank_line)
@@ -2132,6 +2366,7 @@ impl<'a> Renderer<'a> {
                 weight: span.style.strong.then_some(style.strong_weight),
                 italic: span.style.emph,
                 strike: span.style.strike,
+                underline: span.style.underline,
                 link: span
                     .link
                     .as_deref()
@@ -2182,7 +2417,7 @@ impl<'a> Renderer<'a> {
                             Segment {
                                 text: shown.text.clone().into(),
                                 color: Some(style.link_color),
-                                underline: style.link_underline,
+                                underline: style.link_underline || span.style.underline,
                                 ..base
                             },
                             source,
@@ -2422,6 +2657,26 @@ fn alert_icon(kind: AlertKind) -> &'static str {
         AlertKind::Important => ALERT_IMPORTANT_ICON,
         AlertKind::Warning => ALERT_WARNING_ICON,
         AlertKind::Caution => ALERT_CAUTION_ICON,
+    }
+}
+
+/// The block a div's first or last block starts or ends with, or `block`
+/// itself.
+fn edge(block: &Block, first: bool) -> &Block {
+    let Block::Div { blocks, .. } = block else {
+        return block;
+    };
+    let inner = if first { blocks.first() } else { blocks.last() };
+    inner.map_or(block, |inner| edge(inner, first))
+}
+
+/// `div` aligning its text as HTML's `align` attribute does.
+fn aligned(div: Div, align: Alignment) -> Div {
+    match align {
+        Alignment::None => div,
+        Alignment::Left => div.text_left(),
+        Alignment::Center => div.text_center(),
+        Alignment::Right => div.text_right(),
     }
 }
 

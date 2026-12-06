@@ -84,6 +84,30 @@ fn write_block(out: &mut String, block: &Block, depth: usize) {
             }
         }
         Block::Rule => writeln!(out, "{pad}rule").unwrap(),
+        Block::Div { align, blocks } => {
+            writeln!(out, "{pad}div {align:?}").unwrap();
+            write_blocks(out, blocks, depth + 1);
+        }
+        Block::Grid(grid) => {
+            writeln!(out, "{pad}grid").unwrap();
+            for row in &grid.rows {
+                writeln!(out, "{pad}  row").unwrap();
+                for cell in row {
+                    let kind = if cell.header { "th" } else { "td" };
+                    let width = cell
+                        .width
+                        .map(|w| format!(" width={w:?}"))
+                        .unwrap_or_default();
+                    writeln!(
+                        out,
+                        "{pad}    {kind} {:?} {:?} span={}{width}",
+                        cell.align, cell.valign, cell.colspan
+                    )
+                    .unwrap();
+                    write_blocks(out, &cell.blocks, depth + 3);
+                }
+            }
+        }
         Block::Html(html) => writeln!(out, "{pad}html {html:?}").unwrap(),
     }
 }
@@ -104,6 +128,7 @@ fn write_spans(out: &mut String, spans: &[Span], depth: usize) {
             (style.emph, "emph"),
             (style.strike, "strike"),
             (style.code, "code"),
+            (style.underline, "underline"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -111,6 +136,23 @@ fn write_spans(out: &mut String, spans: &[Span], depth: usize) {
         write!(out, "{pad}{:?}", span.text).unwrap();
         if !marks.is_empty() {
             write!(out, " {}", marks.join("+")).unwrap();
+        }
+        if let Some(image) = &span.image {
+            write!(out, " image={}", image.src).unwrap();
+            for (name, value) in [("dark", &image.dark), ("light", &image.light)] {
+                if let Some(value) = value {
+                    write!(out, " {name}={value}").unwrap();
+                }
+            }
+            if let Some(width) = image.width {
+                write!(out, " width={width:?}").unwrap();
+            }
+            if let Some(height) = image.height {
+                write!(out, " height={height:?}").unwrap();
+            }
+            if image.align != markup::VAlign::Baseline {
+                write!(out, " align={:?}", image.align).unwrap();
+            }
         }
         if let Some(link) = &span.link {
             write!(out, " -> {link}").unwrap();

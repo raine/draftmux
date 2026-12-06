@@ -1,0 +1,11 @@
+---
+source: crates/markup/tests/github.rs
+expression: "file_snapshot(\"<div align=\\\"right\\\">\\n\\n**bold** and [link](https://a.example)\\n\\n</div>\\n\\n\\\n         <div>\\n**not markdown** here\\n</div>\\n\")"
+---
+div Right
+  paragraph
+    "bold" strong
+    " and "
+    "link" -> https://a.example
+paragraph
+  "**not markdown** here"

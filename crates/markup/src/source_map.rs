@@ -293,15 +293,29 @@ impl Pieces {
         src: &str,
         lex: Lex,
     ) -> bool {
-        let (count, len) = (self.pieces.len(), self.len);
+        // Following can extend the last piece; failing restores it.
+        let (count, len, last) = (self.pieces.len(), self.len, self.pieces.last().cloned());
         if let Some(slice) = src.get(source.clone())
             && self.follow(slice, source.start, text, lex)
         {
             return true;
         }
         self.pieces.truncate(count);
+        if let (Some(piece), Some(last)) = (self.pieces.last_mut(), last) {
+            *piece = last;
+        }
         self.len = len;
         false
+    }
+
+    /// Appends `other`, the pieces of the text that follows.
+    pub(crate) fn append(&mut self, other: Pieces) {
+        let at = self.len;
+        for piece in other.pieces {
+            self.len = at + piece.text.start;
+            self.push(piece.text.len(), piece.source, piece.exact);
+        }
+        self.len = at + other.len;
     }
 
     /// Keeps only the pieces of the text's first `len` bytes.
@@ -447,6 +461,30 @@ mod tests {
         escapes: true,
         ..Lex::EXACT
     };
+
+    #[test]
+    fn text_that_cannot_be_followed_leaves_the_piece_before_it_alone() {
+        // The text keeps the reference the source decodes, so following
+        // fails after joining the URL's start to the exact piece before it.
+        let source = "x https://a.io/?q&amp;r";
+        let decode = |_: &str| Some("&".to_owned());
+        let lex = Lex {
+            entity: Some(&decode),
+            ..Lex::EXACT
+        };
+        let mut pieces = Pieces::default();
+        pieces.whole("x ", 0..2, source);
+        pieces.lexed(&source[2..], 2..source.len(), source, lex);
+        // Taken whole, it is the source as written, after "x ".
+        assert_eq!(
+            pieces.pieces,
+            [Piece {
+                text: 0..source.len(),
+                source: 0..source.len(),
+                exact: true
+            }]
+        );
+    }
 
     #[test]
     fn equal_text_is_one_exact_piece() {

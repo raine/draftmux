@@ -185,16 +185,18 @@ impl Element for MeasuredBlock {
     ) -> (LayoutId, ()) {
         let width = self.width;
         let height = self.block.height.get().unwrap_or_else(|| {
-            let height = self
-                .child()
-                .layout_as_root(
+            let (laid_out, loading) = crate::image::while_loading(|| {
+                self.child().layout_as_root(
                     size(AvailableSpace::Definite(width), AvailableSpace::MinContent),
                     window,
                     cx,
                 )
-                .height;
-            self.block.height.set(Some(height));
-            height
+            });
+            // Measured again once its images load and have their size.
+            if !loading {
+                self.block.height.set(Some(laid_out.height));
+            }
+            laid_out.height
         });
         let style = Style {
             size: size(relative(1.).into(), height.into()),

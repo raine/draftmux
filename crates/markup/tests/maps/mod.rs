@@ -13,6 +13,8 @@ use markup::{Block, Document, Span, frontmatter, github, plain, rich_text, slack
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Github,
+    /// GitHub's rendering of a repository file, HTML included.
+    GithubFile,
     Slack,
     /// [`slack::posted_mapped`] of the Slack parse.
     Posted,
@@ -20,8 +22,9 @@ pub enum Target {
     Plain,
 }
 
-pub const TARGETS: [Target; 5] = [
+pub const TARGETS: [Target; 6] = [
     Target::Github,
+    Target::GithubFile,
     Target::Slack,
     Target::Posted,
     Target::Rich,
@@ -33,6 +36,7 @@ impl Target {
     pub fn mapped(self, source: &str) -> (Document, SourceMap) {
         match self {
             Target::Github => github::parse_mapped(source),
+            Target::GithubFile => github::parse_file_mapped(source),
             Target::Slack => slack::parse_mapped(source),
             Target::Posted => {
                 let (doc, map) = slack::parse_mapped(source);
@@ -52,6 +56,7 @@ impl Target {
     pub fn parse(self, source: &str) -> Document {
         match self {
             Target::Github => github::parse(source),
+            Target::GithubFile => github::parse_file(source),
             Target::Slack => slack::parse(source),
             Target::Posted => Document {
                 blocks: slack::posted(&slack::parse(source))
@@ -95,9 +100,20 @@ pub fn texts(
             Block::Paragraph(spans) | Block::Heading { spans, .. } => leaf(spans_text(spans), out),
             Block::Code { text, .. } | Block::Html(text) => leaf(text.clone(), out),
             Block::Rule => leaf(String::new(), out),
-            Block::Quote(blocks) | Block::Alert { blocks, .. } => {
+            Block::Quote(blocks) | Block::Alert { blocks, .. } | Block::Div { blocks, .. } => {
                 assert!(node.pieces.is_empty());
                 texts(blocks, &node.children, path, out);
+            }
+            Block::Grid(grid) => {
+                assert_eq!(grid.rows.len(), node.children.len(), "rows at {path:?}");
+                for (ix, (row, row_node)) in grid.rows.iter().zip(&node.children).enumerate() {
+                    assert_eq!(row.len(), row_node.children.len(), "cells at {path:?}/{ix}");
+                    for (col, (cell, cell_node)) in row.iter().zip(&row_node.children).enumerate() {
+                        path.extend([ix, col]);
+                        texts(&cell.blocks, &cell_node.children, path, out);
+                        path.truncate(path.len() - 2);
+                    }
+                }
             }
             Block::List(list) => {
                 assert_eq!(list.items.len(), node.children.len(), "items at {path:?}");

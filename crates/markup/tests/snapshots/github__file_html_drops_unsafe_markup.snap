@@ -1,0 +1,8 @@
+---
+source: crates/markup/tests/github.rs
+expression: "file_snapshot(\"<script>alert(1)</script>\\n\\n<style>p { color: red }</style>\\n\\n\\\n         <a href=\\\"javascript:alert(1)\\\">no link</a> <img src=\\\"data:image/png;base64,AA\\\" alt=\\\"no image\\\">\\n\\n\\\n         <center><font color=\\\"red\\\">kept text</font></center>\\n\")"
+---
+paragraph
+  "no link no image"
+paragraph
+  "kept text"

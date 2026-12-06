@@ -57,6 +57,10 @@ pub struct Args {
     /// before and after columns.
     #[arg(long)]
     review: bool,
+    /// Milliseconds to wait before reading a window back, long enough for
+    /// its web images to load.
+    #[arg(long, default_value_t = 300)]
+    wait: u64,
 }
 
 pub fn main(args: Args) -> u8 {
@@ -80,16 +84,29 @@ pub fn main(args: Args) -> u8 {
     };
     std::fs::create_dir_all(&args.out).expect("create the output directory");
     let review = args.review;
+    let wait = Duration::from_millis(args.wait);
+    // Relative image paths lead to files beside the fixtures.
+    let image_base = draftmux_markup_view::ImageBase::for_file(&args.fixtures.join("fixture.md"));
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
             markup_view::init(cx);
+            crate::images::init(cx);
             cx.spawn(async move |cx| {
                 let result = if review {
-                    capture_reviews(target, &args.target, &fixtures, &args.out, args.width, cx)
-                        .await
+                    let shots = Shots {
+                        width: args.width,
+                        wait,
+                        image_base: None,
+                    };
+                    capture_reviews(target, &args.target, &fixtures, &args.out, &shots, cx).await
                 } else {
-                    capture_all(target, &args.target, &fixtures, &args.out, args.width, cx).await
+                    let shots = Shots {
+                        width: args.width,
+                        wait,
+                        image_base,
+                    };
+                    capture_all(target, &args.target, &fixtures, &args.out, &shots, cx).await
                 };
                 let code = match result {
                     Ok(()) => 0,
@@ -104,6 +121,15 @@ pub fn main(args: Args) -> u8 {
             .detach();
         });
     0
+}
+
+/// How each capture is taken.
+struct Shots {
+    /// Content width in points.
+    width: f32,
+    /// How long to wait before reading a window back.
+    wait: Duration,
+    image_base: Option<draftmux_markup_view::ImageBase>,
 }
 
 fn fixtures(dir: &Path) -> Result<Vec<(String, String)>> {
@@ -124,9 +150,10 @@ async fn capture_all(
     target_name: &str,
     fixtures: &[(String, String)],
     out: &Path,
-    width: f32,
+    shots: &Shots,
     cx: &mut AsyncApp,
 ) -> Result<()> {
+    let width = shots.width;
     for (name, text) in fixtures {
         if target == Target::Rich {
             let path = out.join(format!("{name}-{target_name}.html"));
@@ -135,8 +162,9 @@ async fn capture_all(
         }
         for dark in [false, true] {
             let doc = markup_view::preview(target, text);
-            let style = markup_view::style(target, dark);
-            let image = snapshot(width + 2. * PAD, cx, move |cx| {
+            let mut style = markup_view::style(target, dark);
+            style.image_base = shots.image_base.clone();
+            let image = snapshot(width + 2. * PAD, shots.wait, cx, move |cx| {
                 cx.new(|_| Capture { doc, style, width })
             })
             .await?;
@@ -156,9 +184,10 @@ async fn capture_reviews(
     target_name: &str,
     fixtures: &[(String, String)],
     out: &Path,
-    width: f32,
+    shots: &Shots,
     cx: &mut AsyncApp,
 ) -> Result<()> {
+    let width = shots.width;
     let text = |name: &str| {
         fixtures
             .iter()
@@ -230,7 +259,7 @@ async fn capture_reviews(
                 }
             });
             let rule = palette.hairline;
-            let image = snapshot(2. * (width + 2. * PAD) + 1., cx, move |cx| {
+            let image = snapshot(2. * (width + 2. * PAD) + 1., shots.wait, cx, move |cx| {
                 cx.new(|_| ReviewCapture {
                     columns,
                     rule,
@@ -349,6 +378,7 @@ fn spell(side: Side, segments: &[Segment]) -> String {
 /// reads it back, cropped below its content.
 async fn snapshot<V: Render>(
     width: f32,
+    wait: Duration,
     cx: &mut AsyncApp,
     build: impl FnOnce(&mut App) -> gpui::Entity<V> + 'static,
 ) -> Result<image::RgbaImage> {
@@ -366,10 +396,9 @@ async fn snapshot<V: Render>(
             |_, cx| build(cx),
         )
     })?;
-    // Two frames: the first lays out, the second paints the result.
-    cx.background_executor()
-        .timer(Duration::from_millis(300))
-        .await;
+    // At least two frames: the first lays out, the second paints the
+    // result.
+    cx.background_executor().timer(wait).await;
     let image = window.update(cx, |_, window, _| {
         if window.scale_factor() != 2. {
             bail!(

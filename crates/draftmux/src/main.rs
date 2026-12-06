@@ -17,6 +17,7 @@ mod edit;
 mod focus;
 mod format;
 mod help_window;
+mod images;
 mod ipc;
 mod list;
 mod markup_view;
@@ -157,6 +158,7 @@ fn run_app() -> Result<()> {
         app_settings::init(config_dir, cx);
         editor::init(cx);
         markup_view::init(cx);
+        images::init(cx);
         selectable::init(cx);
         format::init(cx);
         copy::init(cx);

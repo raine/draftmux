@@ -1,0 +1,16 @@
+---
+source: crates/markup/tests/github.rs
+expression: "file_snapshot(\"<ol start=\\\"3\\\">\\n<li>three\\n<li>four</li>\\n</ol>\\n\\n\\\n         <pre>\\n  keep   this &lt;b&gt;\\n</pre>\\n\\n<hr>\\n\\n<blockquote>quoted</blockquote>\\n\")"
+---
+list ordered start=3 tight
+  item
+    paragraph
+      "three"
+  item
+    paragraph
+      "four"
+code lang=None "  keep   this <b>"
+rule
+quote
+  paragraph
+    "quoted"

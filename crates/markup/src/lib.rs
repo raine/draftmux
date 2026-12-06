@@ -47,7 +47,15 @@ pub enum Block {
     },
     Table(Table),
     Rule,
-    /// Raw HTML shown as written; it is never interpreted.
+    /// HTML that holds blocks and aligns them, such as
+    /// `<p align="center">` or `<div align="right">`.
+    Div {
+        align: Alignment,
+        blocks: Vec<Block>,
+    },
+    /// An HTML table, whose cells hold blocks.
+    Grid(Grid),
+    /// Raw HTML shown as written, by parsers that don't render HTML.
     Html(String),
 }
 
@@ -106,6 +114,96 @@ pub enum Alignment {
     Right,
 }
 
+/// An HTML table: rows of cells, each spanning one or more columns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grid {
+    pub rows: Vec<Vec<GridCell>>,
+}
+
+impl Grid {
+    /// The number of columns: the widest row's, counting spans.
+    pub fn columns(&self) -> usize {
+        self.rows
+            .iter()
+            .map(|row| row.iter().map(|cell| usize::from(cell.colspan)).sum())
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GridCell {
+    /// A `<th>`, bold and centered by default.
+    pub header: bool,
+    pub align: Alignment,
+    pub valign: VAlign,
+    /// The `width` attribute.
+    pub width: Option<Dimension>,
+    /// Columns the cell spans, at least 1.
+    pub colspan: u16,
+    pub blocks: Vec<Block>,
+}
+
+/// Vertical alignment of a table cell's content or an inline image.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VAlign {
+    /// An image's bottom on the text's baseline; a cell's content at its
+    /// top.
+    #[default]
+    Baseline,
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// An HTML `width` or `height`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dimension {
+    Pixels(u32),
+    Percent(u32),
+}
+
+impl Dimension {
+    /// Reads an attribute value such as `48`, `48px` or `50%`.
+    pub fn parse(value: &str) -> Option<Dimension> {
+        let value = value.trim();
+        let number = |text: &str| {
+            let text = text.trim();
+            let whole = text.split('.').next()?;
+            (!whole.is_empty()).then_some(())?;
+            whole.parse::<u32>().ok()
+        };
+        match value.strip_suffix('%') {
+            Some(percent) => number(percent).map(Dimension::Percent),
+            None => number(value.strip_suffix("px").unwrap_or(value)).map(Dimension::Pixels),
+        }
+    }
+}
+
+/// An image shown inline, from markdown's `![alt](src)` or HTML's `<img>`.
+/// Its span's text is the alt text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    /// The URL or path as written; a relative path is relative to the
+    /// document.
+    pub src: String,
+    /// What a `<picture>` shows instead in a dark or light color scheme.
+    pub dark: Option<String>,
+    pub light: Option<String>,
+    pub width: Option<Dimension>,
+    pub height: Option<Dimension>,
+    /// The `align` attribute's vertical alignment against the line.
+    pub align: VAlign,
+}
+
+impl Image {
+    /// The source shown in a dark or light color scheme.
+    pub fn source(&self, dark: bool) -> &str {
+        let themed = if dark { &self.dark } else { &self.light };
+        themed.as_deref().unwrap_or(&self.src)
+    }
+}
+
 /// A run of text with uniform styling. Inline content is a flat sequence of
 /// spans; nesting such as a bold word inside a link is expressed by each span
 /// carrying all styles that apply to it. Line breaks are `\n` in `text`.
@@ -114,6 +212,8 @@ pub struct Span {
     pub text: String,
     pub style: SpanStyle,
     pub link: Option<String>,
+    /// Shown instead of the text, which is its alt text.
+    pub image: Option<Box<Image>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -122,6 +222,7 @@ pub struct SpanStyle {
     pub emph: bool,
     pub strike: bool,
     pub code: bool,
+    pub underline: bool,
 }
 
 /// Appends `text` to `out`, extending the last span when its style and link
@@ -133,6 +234,7 @@ fn push_span(out: &mut Vec<Span>, text: &str, style: SpanStyle, link: Option<&st
     if let Some(last) = out.last_mut()
         && last.style == style
         && last.link.as_deref() == link
+        && last.image.is_none()
     {
         last.text.push_str(text);
         return;
@@ -141,5 +243,6 @@ fn push_span(out: &mut Vec<Span>, text: &str, style: SpanStyle, link: Option<&st
         text: text.to_owned(),
         style,
         link: link.map(str::to_owned),
+        image: None,
     });
 }

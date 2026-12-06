@@ -103,6 +103,7 @@ fn plain_blocks(out: &mut Vec<String>, blocks: &[Block], indent: &str) {
             Block::Html(html) => out.extend(html.split('\n').map(|line| format!("{indent}{line}"))),
             Block::Heading { .. } => unreachable!("slack::posted replaces headings"),
             Block::Table(_) => unreachable!("slack::posted replaces tables"),
+            Block::Div { .. } | Block::Grid(_) => unreachable!("only GitHub files lay out HTML"),
         }
     }
 }
@@ -173,6 +174,7 @@ fn html_blocks(out: &mut String, blocks: &[Block]) {
                 out.push_str("</pre>");
             }
             Block::Table(_) => unreachable!("slack::posted replaces tables"),
+            Block::Div { .. } | Block::Grid(_) => unreachable!("only GitHub files lay out HTML"),
             Block::Rule => out.push_str("<hr>"),
             Block::Html(html) => {
                 for line in html.split('\n') {
@@ -318,6 +320,7 @@ fn rtf_blocks(out: &mut String, blocks: &[Block], indent: u32) {
                 }
             }
             Block::Table(_) => unreachable!("slack::posted replaces tables"),
+            Block::Div { .. } | Block::Grid(_) => unreachable!("only GitHub files lay out HTML"),
             Block::Rule => {
                 writeln!(
                     out,

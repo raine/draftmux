@@ -1,0 +1,8 @@
+---
+source: crates/markup/tests/github.rs
+expression: "file_snapshot(\"<p>\\n  one\\n    two&nbsp;&nbsp;three <em> four </em>\\n  five<br/>\\n  six<br>\\n</p>\\n\")"
+---
+paragraph
+  "one two\u{a0}\u{a0}three "
+  "four " emph
+  "five\nsix"

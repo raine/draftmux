@@ -1,0 +1,23 @@
+---
+source: crates/markup/tests/github.rs
+expression: "file_snapshot(\"<table>\\n<thead><tr><th>Name</th><th align=\\\"right\\\">Size</th></tr></thead>\\n\\\n         <tbody>\\n<tr valign=\\\"top\\\"><td colspan=\\\"2\\\">wide</td></tr>\\n\\\n         <tr><td>a<td>b\\n</tbody>\\n</table>\\n\")"
+---
+grid
+  row
+    th None Middle span=1
+      paragraph
+        "Name"
+    th Right Middle span=1
+      paragraph
+        "Size"
+  row
+    td None Top span=2
+      paragraph
+        "wide"
+  row
+    td None Middle span=1
+      paragraph
+        "a"
+    td None Middle span=1
+      paragraph
+        "b"
