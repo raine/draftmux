@@ -213,6 +213,8 @@ impl RenderOnce for HtmlImage {
             Some(Dimension::Percent(percent)) => Some(percent as f32 / 100.),
             _ => None,
         };
+        // Alt text sits on the baseline like the text around it.
+        let failed = matches!(loaded, Some(Err(_)));
         let body: AnyElement = match loaded {
             None => {
                 LOADING.set(true);
@@ -267,6 +269,7 @@ impl RenderOnce for HtmlImage {
                 VAlign::Top => this.self_start(),
                 VAlign::Middle => this.self_center(),
                 VAlign::Bottom => this.self_end(),
+                VAlign::Baseline if failed => this.self_end(),
                 VAlign::Baseline => this.self_end().mb(self.baseline_gap),
             })
             .child(body);
