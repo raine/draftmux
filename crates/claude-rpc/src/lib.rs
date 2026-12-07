@@ -42,6 +42,7 @@ mod images;
 mod instructions;
 mod launch;
 mod mcp;
+mod models;
 mod oneshot;
 mod policy;
 mod protocol;
@@ -56,6 +57,7 @@ pub use launch::{
     version_command,
 };
 pub use mcp::{McpCall, SdkMcpServer, ToolHost, ToolOutput, ToolSpec, tool_name};
+pub use models::models;
 pub use oneshot::Oneshot;
 pub use protocol::{Init, ModelInfo};
 pub use session::{DraftSession, Missing, Snapshot};

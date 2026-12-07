@@ -21,6 +21,7 @@ mod images;
 mod ipc;
 mod list;
 mod markup_view;
+mod models;
 mod open;
 mod opencode;
 #[cfg(test)]
@@ -78,6 +79,7 @@ enum Command {
     Show(show::Args),
     Save(save::Args),
     List(list::Args),
+    Models(models::Args),
     Focus(focus::Args),
     Restore(restore::Args),
     Skill(skill::Args),
@@ -98,6 +100,7 @@ fn main() -> ExitCode {
         Some(Command::Show(args)) => show::main(args).map(|()| 0),
         Some(Command::Save(args)) => save::main(args).map(|()| 0),
         Some(Command::List(args)) => list::main(args).map(|()| 0),
+        Some(Command::Models(args)) => models::main(args).map(|()| 0),
         Some(Command::Focus(args)) => focus::main(args).map(|()| 0),
         Some(Command::Restore(args)) => restore::main(args),
         Some(Command::Skill(args)) => skill::main(args),

@@ -76,6 +76,8 @@ pub struct Oneshot {
 struct Ready {
     session: String,
     rx: mpsc::Receiver<Message>,
+    /// The session's configuration options once its settings are applied.
+    options: Vec<protocol::ConfigOption>,
 }
 
 impl Oneshot {
@@ -130,19 +132,26 @@ impl Oneshot {
         self.started
     }
 
-    /// Runs `prompt` once the session is ready, passing each
-    /// `session/update`'s `update` to `on_update`. Every permission request
-    /// is rejected. Fails after `timeout`, or soon after `cancel` is set.
-    pub fn run(
-        mut self,
-        prompt: &str,
-        timeout: Duration,
-        cancel: &AtomicBool,
-        mut on_update: impl FnMut(&Value),
-    ) -> Result<Reply, String> {
-        let deadline = Instant::now() + timeout;
-        let product = self.product.clone();
-        let ready = self.ready.take().expect("run once");
+    /// The session's configuration options, such as the models it offers,
+    /// once it is ready. The session is then closed and deleted, and the
+    /// agent stopped, before this returns.
+    pub fn options(mut self, timeout: Duration) -> Result<Vec<protocol::ConfigOption>, String> {
+        let ready = self.wait_ready(Instant::now() + timeout, &AtomicBool::new(false));
+        let options = ready.map(|ready| {
+            self.rx = Some(ready.rx);
+            ready.options
+        });
+        if let Some(finish) = self.finisher() {
+            finish();
+        }
+        options
+    }
+
+    /// The session once it is ready, which it then closes when stopped.
+    /// Fails at `deadline`, or soon after `cancel` is set.
+    fn wait_ready(&mut self, deadline: Instant, cancel: &AtomicBool) -> Result<Ready, String> {
+        let product = &self.product;
+        let ready = self.ready.take().expect("waited for once");
         let ready = loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
@@ -159,6 +168,22 @@ impl Oneshot {
             }
         };
         self.session = Some(ready.session.clone());
+        Ok(ready)
+    }
+
+    /// Runs `prompt` once the session is ready, passing each
+    /// `session/update`'s `update` to `on_update`. Every permission request
+    /// is rejected. Fails after `timeout`, or soon after `cancel` is set.
+    pub fn run(
+        mut self,
+        prompt: &str,
+        timeout: Duration,
+        cancel: &AtomicBool,
+        mut on_update: impl FnMut(&Value),
+    ) -> Result<Reply, String> {
+        let deadline = Instant::now() + timeout;
+        let product = self.product.clone();
+        let ready = self.wait_ready(deadline, cancel)?;
         let rx = self.rx.insert(ready.rx);
         let conn = self.conn.as_ref().expect("live until dropped");
         const PROMPT: u64 = 100;
@@ -211,13 +236,11 @@ impl Oneshot {
     }
 }
 
-impl Drop for Oneshot {
-    /// Closes the session, stops the agent and deletes the session, in the
-    /// background.
-    fn drop(&mut self) {
-        let Some(conn) = self.conn.take() else {
-            return;
-        };
+impl Oneshot {
+    /// What closes the session, stops the agent and deletes the session;
+    /// none once it has been taken.
+    fn finisher(&mut self) -> Option<impl FnOnce() + Send + 'static> {
+        let conn = self.conn.take()?;
         let session = self.session.take();
         let rx = self.rx.take();
         let ready = self.ready.take();
@@ -252,6 +275,17 @@ impl Drop for Oneshot {
             if let (Some(session), Some(cleanup)) = (session, cleanup) {
                 clean(&product, cleanup(&session), &session);
             }
+        };
+        Some(finish)
+    }
+}
+
+impl Drop for Oneshot {
+    /// Closes the session, stops the agent and deletes the session, in the
+    /// background.
+    fn drop(&mut self) {
+        let Some(finish) = self.finisher() else {
+            return;
         };
         if let Err(err) = thread::Builder::new()
             .name("acp-oneshot-stop".into())
@@ -424,10 +458,15 @@ fn startup(
         .as_str()
         .ok_or_else(|| format!("{product} started no conversation"))?
         .to_owned();
+    let mut options = protocol::config_options(&created).unwrap_or_default();
     for (n, setting) in settings.iter().enumerate() {
         let params = json!({"sessionId": session, "configId": setting.id, "value": setting.value});
         match call(3 + n as u64, "session/set_config_option", params) {
-            Ok(_) => {}
+            Ok(result) => {
+                if let Some(updated) = protocol::config_options(&result) {
+                    options = updated;
+                }
+            }
             Err(error) if setting.required => {
                 return Err(format!(
                     "{product} refused its {} setting: {error}",
@@ -440,7 +479,11 @@ fn startup(
             ),
         }
     }
-    Ok(Ready { session, rx })
+    Ok(Ready {
+        session,
+        rx,
+        options,
+    })
 }
 
 /// Answers the agent's request: a permission request is rejected, anything

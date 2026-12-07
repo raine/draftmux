@@ -72,9 +72,11 @@ draftmux open "$@" --target github --note 'PR description for the retry change'
   also run on opencode with `--backend opencode`.
 - `--model`: leave it out unless the user names the model the draft should
   run on. On pi and opencode it is `provider/id`, such as
-  `anthropic/claude-opus-5-5`; `pi --list-models` lists pi's. On Claude Code
-  it is a model name or alias such as `opus` or `sonnet`. Add `--thinking`
-  only when the user names a thinking level or effort, such as `high`.
+  `anthropic/claude-opus-5-5`; on Claude Code a model name or alias such as
+  `opus`. Unless the user gave the exact name, find it with
+  `draftmux models`, adding the same `--backend` as `open`; it lists one
+  model per line with the levels `--thinking` takes. Add `--thinking` only
+  when the user names a thinking level or effort, such as `high`.
 - `--note`: a short phrase naming the message, such as `'reply to Maya about
   the flaky CI job'`. Draftmux's agent already has this conversation's
   context, so don't restate or outline it. Single-quote it; write `'` as

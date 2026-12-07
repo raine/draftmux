@@ -10,7 +10,8 @@
   file's folder, and web images load with the system's curl.
 - New: `draftmux open --model` drafts on a model other than the one Settings
   chooses, with `--thinking` for its thinking level or effort. Ask the skill
-  for a model, such as `/draftmux PR description, use opus`.
+  for a model, such as `/draftmux PR description, use opus`. `draftmux models`
+  lists the models and thinking levels each agent offers.
 - Fix: On Linux, the selection popover's comment field takes the keyboard.
   Typing used to go to the draft and replace the selected text.
 

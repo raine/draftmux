@@ -9,6 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use draftmux_agent::ToolKind;
 use draftmux_agent::generation;
@@ -16,7 +17,7 @@ use draftmux_agent::generation;
 use crate::agent::Setting;
 use crate::contract::Flavor;
 use crate::oneshot::{Oneshot, OneshotSpec};
-use crate::protocol::ToolCall;
+use crate::protocol::{ConfigOption, ToolCall};
 
 /// The program's name on the PATH.
 pub const PROGRAM: &str = "agy";
@@ -80,8 +81,6 @@ impl generation::Oneshot for Request {
             model,
             thought_level,
         } = *self;
-        let mut command = env_command(&program, &env);
-        command.args(acp_args());
         let mut settings = Vec::new();
         if let Some((id, value)) = FLAVOR.ask_mode {
             settings.push(Setting {
@@ -102,19 +101,43 @@ impl generation::Oneshot for Request {
                 });
             }
         }
-        let oneshot = Oneshot::start(OneshotSpec {
-            product: PRODUCT.into(),
-            command,
-            cwd,
-            settings,
-            cleanup: Some(Box::new(move |id| {
-                let mut command = env_command(&program, &env);
-                clean_args(&mut command, id);
-                command
-            })),
-        })?;
+        let oneshot = Oneshot::start(spec(program, env, cwd, settings))?;
         Ok(Box::new(oneshot))
     }
+}
+
+/// A one-off agy session in `cwd` with `settings`, deleted afterwards.
+fn spec(
+    program: PathBuf,
+    env: Vec<(OsString, OsString)>,
+    cwd: PathBuf,
+    settings: Vec<Setting>,
+) -> OneshotSpec {
+    let mut command = env_command(&program, &env);
+    command.args(acp_args());
+    OneshotSpec {
+        product: PRODUCT.into(),
+        command,
+        cwd,
+        settings,
+        cleanup: Some(Box::new(move |id| {
+            let mut command = env_command(&program, &env);
+            clean_args(&mut command, id);
+            command
+        })),
+    }
+}
+
+/// The configuration options a new agy session in `cwd` offers, such as
+/// its models and thought levels, read from a session of its own that is
+/// deleted before this returns. The error is a message for the user.
+pub fn options(
+    program: PathBuf,
+    env: Vec<(OsString, OsString)>,
+    cwd: PathBuf,
+    timeout: Duration,
+) -> Result<Vec<ConfigOption>, String> {
+    Oneshot::start(spec(program, env, cwd, Vec::new()))?.options(timeout)
 }
 
 /// A command for `program` with exactly `env`.

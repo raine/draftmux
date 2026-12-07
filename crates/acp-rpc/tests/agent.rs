@@ -783,3 +783,60 @@ fn a_oneshot_rejects_tools_and_deletes_its_session() {
     assert_eq!(std::fs::read_to_string(&cleaned).unwrap(), "s1");
     assert!(root.join("eof-0").exists());
 }
+
+#[test]
+fn oneshot_options_reads_the_new_sessions_options_and_deletes_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    let script = [
+        request(
+            1,
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false},
+                    "terminal": false},
+                "clientInfo": {"name": "draftmux", "version": env!("CARGO_PKG_VERSION")},
+            }),
+        ),
+        respond(1, json!({})),
+        request(2, "session/new", json!({"cwd": root, "mcpServers": []})),
+        respond(
+            2,
+            json!({"sessionId": "s1", "configOptions": options("m1", "high")}),
+        ),
+        request(30, "session/close", json!({"sessionId": "s1"})),
+        respond(30, json!({})),
+        "### eof".into(),
+    ]
+    .join("\n");
+    std::fs::write(root.join("script-0"), script).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fake-acp"));
+    command.env("FAKE_ACP_DIR", &root);
+    let cleaned = root.join("cleaned");
+    let target = cleaned.clone();
+    let oneshot = Oneshot::start(OneshotSpec {
+        product: "Fake".into(),
+        command,
+        cwd: root.clone(),
+        settings: Vec::new(),
+        cleanup: Some(Box::new(move |id| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_fake-acp"));
+            command.arg("clean").arg(id).arg(&target);
+            command
+        })),
+    })
+    .unwrap();
+
+    let options = oneshot.options(TIMEOUT).unwrap();
+
+    let model = options.iter().find(|option| option.id == "model").unwrap();
+    assert_eq!(model.current, "m1");
+    assert_eq!(
+        model.values,
+        [("m1".into(), "M1".into()), ("m2".into(), "M2".into())]
+    );
+    // Deleted before `options` returned.
+    assert_eq!(std::fs::read_to_string(&cleaned).unwrap(), "s1");
+    assert!(root.join("eof-0").exists());
+}

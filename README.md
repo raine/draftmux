@@ -141,6 +141,8 @@ To draft on a model other than the one Settings chooses, ask the skill
 `provider/id` on pi and opencode, such as `anthropic/claude-opus-5-5`, a model
 name or alias such as `opus` on Claude Code, and the model option's value on
 Antigravity. `--thinking` sets the thinking level, effort or variant with it.
+`draftmux models` lists the models and thinking levels each agent offers; add
+`--backend` to list another agent's.
 
 Two limits apply: opencode sessions always continue on opencode, and any draft
 from or on Antigravity starts from a summary hand-off (Draftmux doesn't read

@@ -83,7 +83,8 @@ pub struct Args {
     /// Model the draft's agent runs on, in place of the drafting model
     /// Draftmux's settings give the session's directory: `provider/id` on pi
     /// and opencode, a model name or alias such as `opus` on Claude Code, and
-    /// a value of its model option on Antigravity.
+    /// a value of its model option on Antigravity. `draftmux models` lists
+    /// them.
     #[arg(long)]
     model: Option<String>,
     /// Thinking level for `--model`: pi's thinking level (medium when
@@ -125,7 +126,7 @@ pub struct Args {
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-enum BackendArg {
+pub(crate) enum BackendArg {
     Pi,
     Claude,
     Agy,
@@ -145,15 +146,7 @@ fn target_parser() -> impl TypedValueParser<Value = Target> {
 
 /// Runs the command and returns the process exit code.
 pub fn main(args: Args) -> Result<u8> {
-    // pi runs with the environment of the agent shell that called `open`,
-    // which has the PATH and API keys the source session used.
-    #[cfg(unix)]
-    let program = PathBuf::from("pi");
-    // Windows doesn't search PATH for npm's `pi.cmd` by the bare name.
-    #[cfg(windows)]
-    let program = shell_env::ShellEnv::capture()
-        .pi()
-        .map_or_else(|_| PathBuf::from("pi"), Path::to_path_buf);
+    let program = pi_program();
     let pi = || Command::new(&program);
     let claude = claude_available;
     let opencode = opencode_available;
@@ -194,6 +187,18 @@ pub fn main(args: Args) -> Result<u8> {
             Ok(1)
         }
     }
+}
+
+/// The pi a command runs. pi runs with the environment of the agent shell
+/// that called it, which has the PATH and API keys the session used.
+pub(crate) fn pi_program() -> PathBuf {
+    #[cfg(unix)]
+    return PathBuf::from("pi");
+    // Windows doesn't search PATH for npm's `pi.cmd` by the bare name.
+    #[cfg(windows)]
+    return shell_env::ShellEnv::capture()
+        .pi()
+        .map_or_else(|_| PathBuf::from("pi"), Path::to_path_buf);
 }
 
 /// Fails, with a message for the user, unless the app can run Claude Code.
