@@ -27,8 +27,8 @@ use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use claude_convert::ModelSelection;
 use draftmux_claude_rpc::Snapshot;
 use draftmux_opencode_rpc::CommandFactory;
-use draftmux_pi_rpc::{ForkSpec, ModelOverride};
-use draftmux_settings::{DraftBackend, Settings};
+use draftmux_pi_rpc::{ForkSpec, ModelOverride, ThinkingLevel};
+use draftmux_settings::{DraftBackend, DraftingModel, Settings};
 use draftmux_storage::{
     AgySession, Backend, ClaudeFork, ClaudeSession, Draft, LinkedFile, NewDraft, OpencodeBoundary,
     OpencodeFork, OpencodeSession, PiSession, Source, SourceKind, Store, Target,
@@ -80,6 +80,17 @@ pub struct Args {
     /// put on pi.
     #[arg(long, value_enum)]
     backend: Option<BackendArg>,
+    /// Model the draft's agent runs on, in place of the drafting model
+    /// Draftmux's settings give the session's directory: `provider/id` on pi
+    /// and opencode, a model name or alias such as `opus` on Claude Code, and
+    /// a value of its model option on Antigravity.
+    #[arg(long)]
+    model: Option<String>,
+    /// Thinking level for `--model`: pi's thinking level (medium when
+    /// unset), Claude Code's effort, opencode's variant or Antigravity's
+    /// thought level. Unset, the others use the model's default.
+    #[arg(long, value_name = "LEVEL", requires = "model")]
+    thinking: Option<String>,
     /// pi profile to pin the draft to (`PI_CODING_AGENT_DIR`). Defaults to the
     /// profile the session file is stored in, else the profile Draftmux's
     /// settings give the session's directory, else ~/.pi/agent. Ignored for
@@ -471,7 +482,8 @@ fn create(args: &Args, store: &Store, agents: &Agents, settings: &Settings) -> R
         None => (String::new(), None),
     };
     let home = std::env::home_dir().context("no home directory")?;
-    let (handoff, resolved, plan) = find(args, agents, settings, &home, summary.is_some())?;
+    let (handoff, mut resolved, plan) = find(args, agents, settings, &home, summary.is_some())?;
+    override_model(args, &mut resolved, plan)?;
     let new = || NewDraft {
         target: match (args.target, &args.draft_file) {
             (Some(target), _) => target,
@@ -552,7 +564,10 @@ fn create(args: &Args, store: &Store, agents: &Agents, settings: &Settings) -> R
             let caller = std::env::var_os("CLAUDE_CONFIG_DIR");
             let caller = caller.as_deref().map(Path::new);
             let config_dir = session::claude_config_dir(handoff.file(), &home, caller);
-            let session = session::claude(&resolved, config_dir);
+            let session = ClaudeSession {
+                effort: args.thinking.clone(),
+                ..session::claude(&resolved, config_dir)
+            };
             let new = new();
             handoff.check_cwd(plan)?;
             if plan == Plan::ClaudeFresh {
@@ -589,7 +604,12 @@ fn create(args: &Args, store: &Store, agents: &Agents, settings: &Settings) -> R
                      draftmux: add --backend pi to start it on pi instead"
                 )
             })?;
-            store.create(new, Backend::Agy(AgySession::default()))
+            let session = AgySession {
+                model: args.model.clone(),
+                thought_level: args.thinking.clone(),
+                ..AgySession::default()
+            };
+            store.create(new, Backend::Agy(session))
         }
         Plan::OpencodeFork | Plan::OpencodeFresh => {
             let checked;
@@ -626,6 +646,60 @@ fn create(args: &Args, store: &Store, agents: &Agents, settings: &Settings) -> R
             })
         }
     }
+}
+
+/// Puts `--model` and `--thinking` in `resolved` as the drafting model of
+/// the backend `plan` runs on. A draft on Claude Code or Antigravity takes
+/// them from `args` itself.
+fn override_model(
+    args: &Args,
+    resolved: &mut draftmux_settings::Resolved,
+    plan: Plan,
+) -> Result<()> {
+    let Some(model) = args.model.as_deref() else {
+        return Ok(());
+    };
+    let thinking = args.thinking.as_deref();
+    let provider_id = |backend: &str| {
+        model
+            .split_once('/')
+            .filter(|(provider, id)| !provider.is_empty() && !id.is_empty())
+            .ok_or_else(|| anyhow!("--model {model:?} on {backend} must be provider/id"))
+    };
+    match plan {
+        Plan::PiFork | Plan::PiConvert | Plan::PiFresh => {
+            let (provider, model_id) = provider_id("pi")?;
+            let thinking = match thinking {
+                None => ThinkingLevel::Medium,
+                Some(name) => ThinkingLevel::parse(name).ok_or_else(|| {
+                    let levels: Vec<_> = ThinkingLevel::ALL.iter().map(|l| l.as_str()).collect();
+                    anyhow!(
+                        "--thinking {name:?} is not a pi thinking level: {}",
+                        levels.join(", ")
+                    )
+                })?,
+            };
+            resolved.drafting_model.value = DraftingModel::Model(ModelOverride {
+                provider: provider.to_owned(),
+                model_id: model_id.to_owned(),
+                thinking,
+            });
+        }
+        Plan::ClaudeFork | Plan::ClaudeFresh => {
+            resolved.claude_drafting_model.value = DraftingModel::Model(model.to_owned());
+        }
+        Plan::OpencodeFork | Plan::OpencodeFresh => {
+            let (provider, id) = provider_id("opencode")?;
+            resolved.opencode_drafting_model.value =
+                DraftingModel::Model(draftmux_storage::OpencodeModel {
+                    provider: provider.to_owned(),
+                    id: id.to_owned(),
+                    variant: thinking.map(str::to_owned),
+                });
+        }
+        Plan::AgyFresh => {}
+    }
+    Ok(())
 }
 
 /// Finds the session `args` hands off, with a summary when `summary`, and
@@ -1623,6 +1697,92 @@ cat > /dev/null
             panic!("not Claude: {:?}", draft.meta.backend);
         };
         assert_eq!(session.model, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn model_flag_replaces_the_drafting_model_on_any_backend() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("project");
+        fs::create_dir_all(&cwd).unwrap();
+        let transcript = native_transcript(&tmp.path().join("config"), &cwd);
+        let store = Store::new(tmp.path().join("drafts"));
+        let settings = claude_rule_on(tmp.path());
+        let source = transcript.to_str().unwrap();
+
+        let args = parse(&[source, "--model", "opus", "--thinking", "max"]);
+        let draft = create(&args, &store, &no_pi, &claude_ok, &no_agy, &settings).unwrap();
+        let Backend::Claude(session) = &draft.meta.backend else {
+            panic!("not Claude: {:?}", draft.meta.backend);
+        };
+        assert_eq!(session.model.as_deref(), Some("opus"));
+        assert_eq!(session.effort.as_deref(), Some("max"));
+
+        // On pi, the thinking level defaults to medium.
+        let profile = tmp.path().to_str().unwrap();
+        let args = parse(&[
+            source,
+            "--backend",
+            "pi",
+            "--pi-agent-dir",
+            profile,
+            "--model",
+            "openai/gpt-6",
+        ]);
+        let draft = create(&args, &store, &no_pi, &no_claude, &no_agy, &settings).unwrap();
+        let file = draft.meta.pi().unwrap().session_file.clone().unwrap();
+        let entries = session_entries(&file);
+        let tail = &entries[entries.len() - 2..];
+        assert_eq!(tail[0]["provider"], "openai");
+        assert_eq!(tail[0]["modelId"], "gpt-6");
+        assert_eq!(tail[1]["thinkingLevel"], "medium");
+
+        let args = with_summary(
+            parse(&[
+                source,
+                "--backend",
+                "agy",
+                "--summary",
+                "--model",
+                "m",
+                "--thinking",
+                "low",
+            ]),
+            "The reviewer is Odile.",
+        );
+        let draft = create(&args, &store, &no_pi, &no_claude, &agy_ok, &settings).unwrap();
+        let Backend::Agy(session) = &draft.meta.backend else {
+            panic!("not agy: {:?}", draft.meta.backend);
+        };
+        assert_eq!(session.model.as_deref(), Some("m"));
+        assert_eq!(session.thought_level.as_deref(), Some("low"));
+
+        // A pi model needs its provider and one of pi's thinking levels;
+        // nothing is created.
+        let count = || fs::read_dir(tmp.path().join("drafts")).unwrap().count();
+        let before = count();
+        for (flags, error) in [
+            (vec!["--model", "gpt-6"], "must be provider/id"),
+            (
+                vec!["--model", "openai/gpt-6", "--thinking", "huge"],
+                "not a pi thinking level",
+            ),
+        ] {
+            let mut argv = vec![source, "--backend", "pi", "--pi-agent-dir", profile];
+            argv.extend(flags);
+            let err = create(
+                &parse(&argv),
+                &store,
+                &no_pi,
+                &no_claude,
+                &no_agy,
+                &settings,
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains(error), "{err}");
+        }
+        assert_eq!(count(), before);
+        assert!(Cli::try_parse_from(["open", source, "--thinking", "high"]).is_err());
     }
 
     fn with_summary(mut args: Args, summary: &str) -> Args {

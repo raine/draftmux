@@ -8,6 +8,9 @@
   `<kbd>` and `<ins>` show as rendered rather than as source. Comments and
   markup GitHub strips are hidden. Relative image paths load from the linked
   file's folder, and web images load with the system's curl.
+- New: `draftmux open --model` drafts on a model other than the one Settings
+  chooses, with `--thinking` for its thinking level or effort. Ask the skill
+  for a model, such as `/draftmux PR description, use opus`.
 - Fix: On Linux, the selection popover's comment field takes the keyboard.
   Typing used to go to the draft and replace the selected text.
 

@@ -70,6 +70,11 @@ draftmux open "$@" --target github --note 'PR description for the retry change'
   always runs on opencode; don't pass `--backend` for one. A draft from a
   Google Antigravity session (the locator passed `--agy-conversation`) can
   also run on opencode with `--backend opencode`.
+- `--model`: leave it out unless the user names the model the draft should
+  run on. On pi and opencode it is `provider/id`, such as
+  `anthropic/claude-opus-5-5`; `pi --list-models` lists pi's. On Claude Code
+  it is a model name or alias such as `opus` or `sonnet`. Add `--thinking`
+  only when the user names a thinking level or effort, such as `high`.
 - `--note`: a short phrase naming the message, such as `'reply to Maya about
   the flaky CI job'`. Draftmux's agent already has this conversation's
   context, so don't restate or outline it. Single-quote it; write `'` as

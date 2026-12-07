@@ -136,6 +136,12 @@ Settings, globally or for one directory. For a single draft, ask the skill
 (`/draftmux PR description, on pi`) or pass `--backend pi`, `--backend claude`,
 `--backend agy` or `--backend opencode` to `draftmux open`.
 
+To draft on a model other than the one Settings chooses, ask the skill
+(`/draftmux PR description, use opus`) or pass `--model` to `draftmux open`:
+`provider/id` on pi and opencode, such as `anthropic/claude-opus-5-5`, a model
+name or alias such as `opus` on Claude Code, and the model option's value on
+Antigravity. `--thinking` sets the thinking level, effort or variant with it.
+
 Two limits apply: opencode sessions always continue on opencode, and any draft
 from or on Antigravity starts from a summary hand-off (Draftmux doesn't read
 agy's conversations). A hand-off from Antigravity can target any agent,
