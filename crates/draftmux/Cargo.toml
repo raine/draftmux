@@ -49,6 +49,7 @@ embed-resource = "3.0.12"
 [dev-dependencies]
 base64 = "0.22.1"
 draftmux-markup-view = { path = "../markup-view", features = ["test-support"] }
+draftmux-test-support = { path = "../test-support" }
 gpui = { workspace = true, features = ["test-support"] }
 comrak = { version = "0.59", default-features = false }
 

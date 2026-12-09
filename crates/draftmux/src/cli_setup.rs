@@ -393,8 +393,7 @@ mod tests {
     fn fake_app(dir: &Path) -> PathBuf {
         let exe = dir.join("Draftmux.app/Contents/MacOS/draftmux");
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        fs::write(&exe, "#!/bin/sh\necho \"ran $*\"\n").unwrap();
-        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        draftmux_test_support::link_script(&exe, "#!/bin/sh\necho \"ran $*\"\n");
         dunce::canonicalize(exe).unwrap()
     }
 

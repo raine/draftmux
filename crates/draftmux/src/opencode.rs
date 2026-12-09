@@ -274,9 +274,7 @@ mod tests {
 
     fn script(path: &Path, version: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        draftmux_test_support::link_script(path, &format!("#!/bin/sh\necho '{version}'\n"));
     }
 
     fn vars(path: &[&Path], home: &Path) -> Vec<(OsString, OsString)> {

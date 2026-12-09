@@ -19,4 +19,5 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+draftmux-test-support = { path = "../test-support" }
 tempfile = "3"

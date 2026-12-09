@@ -1503,6 +1503,7 @@ dependencies = [
  "draftmux-process",
  "draftmux-settings",
  "draftmux-storage",
+ "draftmux-test-support",
  "draftmux-ui",
  "dunce",
  "editor",
@@ -1576,6 +1577,7 @@ dependencies = [
  "draftmux-core",
  "draftmux-process",
  "draftmux-storage",
+ "draftmux-test-support",
  "futures",
  "libc",
  "serde",
@@ -1684,6 +1686,10 @@ dependencies = [
  "tempfile",
  "uuid",
 ]
+
+[[package]]
+name = "draftmux-test-support"
+version = "0.1.0"
 
 [[package]]
 name = "draftmux-ui"
@@ -5412,6 +5418,7 @@ dependencies = [
 name = "shell-env"
 version = "0.1.0"
 dependencies = [
+ "draftmux-test-support",
  "futures",
  "gpui",
  "libc",

@@ -2,7 +2,6 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,16 +9,13 @@ use std::time::Duration;
 fn fake_claude(dir: &Path, script: &str) -> PathBuf {
     fs::write(dir.join("script-0"), script).unwrap();
     let program = dir.join("claude");
-    fs::write(
+    draftmux_test_support::link_script(
         &program,
-        format!(
-            "#!/bin/sh\nFAKE_CLAUDE_DIR='{}' exec '{}' \"$@\"\n",
-            dir.display(),
+        &format!(
+            "#!/bin/sh\nFAKE_CLAUDE_DIR=\"${{0%/*}}\" exec '{}' \"$@\"\n",
             env!("CARGO_BIN_EXE_fake-claude")
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     program
 }
 

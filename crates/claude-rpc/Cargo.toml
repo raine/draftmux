@@ -28,4 +28,5 @@ libc = "0.2"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 draftmux-core = { path = "../core" }
 draftmux-storage = { path = "../storage" }
+draftmux-test-support = { path = "../test-support" }
 uuid = { version = "1.29.1", features = ["v4"] }

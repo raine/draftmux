@@ -1479,29 +1479,24 @@ echo '{"type":"agent_settled","aborted":false}'"#,
 
     /// A fake `claude` (`claude.sh`) that answers `--version`, records its
     /// arguments and stdin in `args` and `stdin`, checks the conversation's
-    /// copy exists while it runs, and prints `frames`.
+    /// copy exists while it runs, prints `frames` and exits with `status`.
     #[cfg(unix)]
     fn fake_claude(dir: &Path, frames: &str, status: i32) -> PathBuf {
+        fs::write(dir.join("frames"), format!("{frames}\n")).unwrap();
+        fs::write(dir.join("status"), status.to_string()).unwrap();
         let script = dir.join("claude.sh");
-        fs::write(
+        draftmux_test_support::link_script(
             &script,
-            format!(
-                r#"#!/bin/sh
+            r#"#!/bin/sh
 [ "$1" = --version ] && echo '2.1.293 (Claude Code)' && exit 0
-printf '%s\n' "$@" > "{dir}/args"
-cat > "{dir}/stdin"
-while [ $# -gt 0 ]; do [ "$1" = --resume ] && test -f "$2" && touch "{dir}/copy-existed"; shift; done
-cat <<'FRAMES'
-{frames}
-FRAMES
-exit {status}
+dir=${0%/*}
+printf '%s\n' "$@" > "$dir/args"
+cat > "$dir/stdin"
+while [ $# -gt 0 ]; do [ "$1" = --resume ] && test -f "$2" && touch "$dir/copy-existed"; shift; done
+cat "$dir/frames"
+exit "$(cat "$dir/status")"
 "#,
-                dir = dir.display()
-            ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         script
     }
 
@@ -1802,19 +1797,16 @@ exit {status}
     /// the requests the server got.
     #[cfg(unix)]
     fn opencode_call(request: &Request, reply: &str) -> (Result<Vec<String>, String>, String) {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         // `--version` answers as opencode 2; anything else is the server.
         let wrapper = tmp.path().join("opencode");
-        fs::write(
+        draftmux_test_support::link_script(
             &wrapper,
-            format!(
+            &format!(
                 "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 'opencode v2.4.3'; exit 0; }}\nexec '{}' \"$@\"\n",
                 crate::opencode::fake_server().display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let script = tmp.path().join("script");
         let answer = serde_json::json!({"data": {"text": reply}});
         fs::write(

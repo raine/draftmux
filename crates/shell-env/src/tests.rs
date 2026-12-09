@@ -1,33 +1,13 @@
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use draftmux_test_support::link_script;
 
 use super::*;
 use crate::capture::{fallback_env, parse_env};
-
-/// Writes through a child process so this process never has the script
-/// open for writing: a shell another test forks meanwhile would inherit that
-/// descriptor until it execs, and executing the script would then fail with
-/// "Text file busy".
-fn write_executable(path: &Path, contents: &str) {
-    let mut writer = Command::new("/bin/sh")
-        .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
-        .arg(path)
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    writer
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(contents.as_bytes())
-        .unwrap();
-    assert!(writer.wait().unwrap().success());
-}
 
 fn var<'a>(env: &'a ShellEnv, name: &str) -> Option<&'a OsString> {
     get(&env.vars, name)
@@ -83,8 +63,8 @@ fn find_executable_takes_first_absolute_executable_file() {
     }
     fs::write(not_exec.join("pi"), "").unwrap();
     fs::create_dir(is_dir.join("pi")).unwrap();
-    write_executable(&first.join("pi"), "");
-    write_executable(&second.join("pi"), "");
+    link_script(&first.join("pi"), "");
+    link_script(&second.join("pi"), "");
     let link_dir = dir.path().join("links");
     fs::create_dir(&link_dir).unwrap();
     std::os::unix::fs::symlink(second.join("pi"), link_dir.join("pi")).unwrap();
@@ -127,7 +107,7 @@ fn captures_despite_rc_noise_and_failing_exit() {
     let dir = tempfile::tempdir().unwrap();
     let shell = dir.path().join("noisy-sh");
     // Ignores its flags, prints around the real script, then fails.
-    write_executable(
+    link_script(
         &shell,
         "#!/bin/sh\necho banner\nprintf 'garbage\\0X=1\\0'\nexport FROM_RC=yes\nsh -c \"$4\"\necho after\nexit 1\n",
     );
@@ -141,7 +121,7 @@ fn captures_despite_rc_noise_and_failing_exit() {
 fn hanging_shell_falls_back_within_timeout() {
     let dir = tempfile::tempdir().unwrap();
     let shell = dir.path().join("hang-sh");
-    write_executable(&shell, "#!/bin/sh\nsleep 30 &\nsleep 30\n");
+    link_script(&shell, "#!/bin/sh\nsleep 30 &\nsleep 30\n");
     let started = Instant::now();
     let env = capture(shell, base_env(dir.path()), Duration::from_millis(300));
     assert!(started.elapsed() < Duration::from_secs(2));
@@ -155,7 +135,7 @@ fn shell_hanging_after_printing_env_is_not_waited_for() {
     let dir = tempfile::tempdir().unwrap();
     let shell = dir.path().join("logout-sh");
     // Like a slow `.zlogout` or an exit trap.
-    write_executable(&shell, "#!/bin/sh\nsh -c \"$4\"\nsleep 30\n");
+    link_script(&shell, "#!/bin/sh\nsh -c \"$4\"\nsleep 30\n");
     let started = Instant::now();
     let env = capture(shell, base_env(dir.path()), TIMEOUT);
     assert!(started.elapsed() < Duration::from_secs(2));
@@ -185,7 +165,7 @@ fn zsh_login_env_reaches_spawned_tools() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
-    write_executable(
+    link_script(
         &bin.join("pi"),
         "#!/bin/sh\nprintf '%s|%s' \"$TEST_API_KEY\" \"${INHERITED-unset}\"\n",
     );
@@ -201,7 +181,7 @@ fn zsh_login_env_reaches_spawned_tools() {
     base.push(("ZDOTDIR".into(), dir.path().into()));
     base.push(("INHERITED".into(), "from-app".into()));
 
-    write_executable(&bin.join("claude"), "");
+    link_script(&bin.join("claude"), "");
 
     let env = capture("/bin/zsh", base, TIMEOUT);
     assert_eq!(env.capture_error, None);
@@ -245,7 +225,7 @@ fn debug_omits_values() {
 fn shell_exiting_without_env_falls_back() {
     let dir = tempfile::tempdir().unwrap();
     let shell = dir.path().join("broken-sh");
-    write_executable(&shell, "#!/bin/sh\necho 'rc error'\nexit 1\n");
+    link_script(&shell, "#!/bin/sh\necho 'rc error'\nexit 1\n");
     let env = capture(shell, base_env(dir.path()), TIMEOUT);
     assert_capture_error(&env, "exited without printing");
 }
@@ -254,7 +234,7 @@ fn shell_exiting_without_env_falls_back() {
 fn flooding_shell_times_out() {
     let dir = tempfile::tempdir().unwrap();
     let shell = dir.path().join("flood-sh");
-    write_executable(&shell, "#!/bin/sh\nexec /usr/bin/yes\n");
+    link_script(&shell, "#!/bin/sh\nexec /usr/bin/yes\n");
     let started = Instant::now();
     let env = capture(shell, base_env(dir.path()), Duration::from_millis(300));
     assert!(started.elapsed() < Duration::from_secs(2));
