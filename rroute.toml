@@ -11,7 +11,8 @@ for tool in checkle cargo-machete; do
     fi
 done
 log_dir=$(mktemp -d .rroute-check-logs/run.XXXXXXXX)
-exec checkle run fast-readonly --log-dir "$log_dir" "$@"
+# A log directory passed to `run` overrides Checkle's top-level value.
+exec checkle --log-dir "$log_dir" run fast-readonly "$@"
 ''', "draftmux-check-fast-readonly"]
 cwd = "root"
 pull = [".rroute-check-logs/"]

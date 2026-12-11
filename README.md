@@ -282,9 +282,18 @@ Routing requires matching rroute builds and rsync 3.x (3.1 or later) on both
 machines. Apple openrsync is unsupported. The worker needs Checkle,
 cargo-machete, and the project's Rust toolchain. Set `RROUTE=0` to run locally
 or `RROUTE=1` to require the worker. In automatic mode, the checks run locally
-if the rroute client is missing. rroute copies the logs from each Checkle run
-on the worker to a separate directory under `.rroute-check-logs/` when the
-transfer succeeds. The pre-commit gate always runs locally.
+if the rroute client is missing. The route pulls `.rroute-check-logs/` from
+the worker, where each Checkle run writes to a separate directory by default.
+To choose a different log directory, pass `--log-dir` through rroute directly.
+
+```sh
+RROUTE_HOST=linux-builder rroute run check-fast-readonly -- --log-dir=custom
+```
+
+Relative paths resolve from the worker checkout. If your path is outside
+`.rroute-check-logs/`, retrieve the logs from the worker yourself. A later
+upload can remove logs stored in the worker checkout. The pre-commit gate
+always runs locally.
 
 ## License
 
