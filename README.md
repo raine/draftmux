@@ -270,6 +270,20 @@ cargo run -- app
 This uses your real drafts. On macOS, `just dev-app` builds and opens a separate
 `Draftmux Dev.app` with its own data directory.
 
+Run `just check-fast-readonly` for the formatting and unused-dependency checks
+used by the pre-commit gate. To use a configured Linux rroute worker, replace
+`linux-builder` with its SSH alias in the command below.
+
+```sh
+RROUTE_HOST=linux-builder just check-fast-readonly
+```
+
+Routing requires matching rroute builds and rsync 3 on both machines. The
+worker needs Checkle, cargo-machete, and the project's Rust toolchain. Set
+`RROUTE=0` to run locally or `RROUTE=1` to require the worker. rroute copies
+check logs back to `target/check-logs/` when the transfer succeeds. The
+pre-commit gate always runs locally.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

@@ -5,12 +5,17 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
-# Run cheap read-only checks in parallel
+# Run cheap read-only checks in parallel, using rroute when RROUTE_HOST is set
 check-fast-readonly:
-    @checkle run fast-readonly
+    @if [[ -n ${RROUTE_SIDE:-} || ${RROUTE:-auto} == 0 || \
+        ( ${RROUTE:-auto} == auto && -z ${RROUTE_HOST:-} ) ]]; then \
+        exec checkle run fast-readonly; \
+    fi; \
+    exec rroute run check-fast-readonly
 
-# Run commit-time checks without mutating files
-pre-commit: check-fast-readonly
+# Run commit-time checks locally without mutating files
+pre-commit:
+    @checkle run fast-readonly
 
 # Run clippy and fail on any warnings
 clippy:

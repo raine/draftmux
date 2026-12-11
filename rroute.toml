@@ -1,0 +1,14 @@
+[routes.check-fast-readonly]
+argv = ["checkle", "run", "fast-readonly"]
+# Checkle skips optional checks whose tools fail the version probe.
+remote_argv = ["bash", "-ec", '''
+for tool in checkle cargo-machete; do
+    if ! "$tool" --version >/dev/null 2>&1; then
+        printf 'Draftmux checks require a working %s on the rroute worker\n' "$tool" >&2
+        exit 78
+    fi
+done
+exec checkle run fast-readonly "$@"
+''', "draftmux-check-fast-readonly"]
+cwd = "root"
+pull = ["target/check-logs/"]
