@@ -1,4 +1,5 @@
 /target
+/.rroute-check-logs
 .DS_Store
 
 # Renders and stills from scenemux

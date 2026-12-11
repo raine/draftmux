@@ -278,11 +278,13 @@ used by the pre-commit gate. To use a configured Linux rroute worker, replace
 RROUTE_HOST=linux-builder just check-fast-readonly
 ```
 
-Routing requires matching rroute builds and rsync 3 on both machines. The
-worker needs Checkle, cargo-machete, and the project's Rust toolchain. Set
-`RROUTE=0` to run locally or `RROUTE=1` to require the worker. rroute copies
-check logs back to `target/check-logs/` when the transfer succeeds. The
-pre-commit gate always runs locally.
+Routing requires matching rroute builds and rsync 3.x (3.1 or later) on both
+machines. Apple openrsync is unsupported. The worker needs Checkle,
+cargo-machete, and the project's Rust toolchain. Set `RROUTE=0` to run locally
+or `RROUTE=1` to require the worker. In automatic mode, the checks run locally
+if the rroute client is missing. rroute copies the logs from each Checkle run
+on the worker to a separate directory under `.rroute-check-logs/` when the
+transfer succeeds. The pre-commit gate always runs locally.
 
 ## License
 

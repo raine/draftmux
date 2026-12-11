@@ -8,7 +8,8 @@ default:
 # Run cheap read-only checks in parallel, using rroute when RROUTE_HOST is set
 check-fast-readonly:
     @if [[ -n ${RROUTE_SIDE:-} || ${RROUTE:-auto} == 0 || \
-        ( ${RROUTE:-auto} == auto && -z ${RROUTE_HOST:-} ) ]]; then \
+        ( ${RROUTE:-auto} == auto && -z ${RROUTE_HOST:-} ) ]] || \
+        { [[ ${RROUTE:-auto} == auto ]] && ! command -v rroute >/dev/null; }; then \
         exec checkle run fast-readonly; \
     fi; \
     exec rroute run check-fast-readonly

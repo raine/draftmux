@@ -2,13 +2,16 @@
 argv = ["checkle", "run", "fast-readonly"]
 # Checkle skips optional checks whose tools fail the version probe.
 remote_argv = ["bash", "-ec", '''
+# Upload prunes the ignored logs before launch. A failed preflight pulls an empty directory.
+mkdir -- .rroute-check-logs
 for tool in checkle cargo-machete; do
     if ! "$tool" --version >/dev/null 2>&1; then
         printf 'Draftmux checks require a working %s on the rroute worker\n' "$tool" >&2
         exit 78
     fi
 done
-exec checkle run fast-readonly "$@"
+log_dir=$(mktemp -d .rroute-check-logs/run.XXXXXXXX)
+exec checkle run fast-readonly --log-dir "$log_dir" "$@"
 ''', "draftmux-check-fast-readonly"]
 cwd = "root"
-pull = ["target/check-logs/"]
+pull = [".rroute-check-logs/"]
