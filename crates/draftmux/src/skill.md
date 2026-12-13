@@ -142,28 +142,26 @@ comma-separated strings rather than lists.
 ## Read it back
 
 When the user says the draft is done, run the locator again, then read the
-draft from Draftmux. Preserve the user's wording. Apply required destination
-formatting only to the outgoing copy. Never post or upload without permission.
+draft from Draftmux. Use the text exactly as it is: the user has already
+polished it, so don't rewrite, reformat, shorten or fix it. If the user or
+repository explicitly requires destination formatting such as `mdfmt`,
+apply it only to the outgoing body. Never post or upload without permission.
 
 Use `--json` to read the ordered `fields` map and the `body` without
 frontmatter. The top-level `title` is the stored metadata title, not the
 frontmatter title; use `fields.title` for a PR or issue.
 
-For an authorized PR, work from the original checkout. Set `repo` to the
-intended owner/repository. Read the draft and check the body before posting.
+Work from the original checkout. Read the draft and check the body before posting.
 
-```bash
+```sh
 draft=$(draftmux show "$@" --json) || exit 1
 title=$(printf '%s' "$draft" | jq -er '.fields.title | select(length > 0)') || exit 1
 ```
 
-For a text-only PR, format the body before invoking gh. For issues use
-`gh issue create` and the unformatted body.
+For an authorized text-only PR, pass the body directly to gh.
 
-```bash
-set -o pipefail
-body=$(jq -j '.body' <<<"$draft" | mdfmt) || exit 1
-printf '%s' "$body" | gh pr create --repo "$repo" --title "$title" --body-file -
+```sh
+printf '%s' "$draft" | jq -j '.body' | gh pr create --title "$title" --body-file -
 ```
 
 When the body includes local pictures, `attachments` lists the absolute
@@ -176,7 +174,8 @@ GitHub Enterprise Server doesn't support this upload.
 
 For an authorized PR with images, stage just the body beside `draft.md`.
 This lets gh resolve relative links against the body file while retaining
-the original checkout and branch. Use Bash and pass each path once.
+the original checkout and branch. Set `repo` to the intended owner/repository.
+Use Bash and pass each path once.
 
 ```bash
 (
@@ -185,7 +184,7 @@ the original checkout and branch. Use Bash and pass each path once.
   dir=$(dirname "$path")
   body=$(mktemp "$dir/.body.XXXXXXXX")
   trap 'rm -f -- "$body"' EXIT
-  jq -j '.body' <<<"$draft" | mdfmt >| "$body"
+  jq -j '.body' <<<"$draft" >| "$body"
   count=$(jq -er '.attachments | length | select(. > 0)' <<<"$draft")
   args=()
   for ((i=0; i<count; i++)); do
@@ -198,7 +197,7 @@ the original checkout and branch. Use Bash and pass each path once.
 )
 ```
 
-For an issue, change `pr create` to `issue create` and omit `| mdfmt`.
+For an issue, change `pr create` to `issue create` in either example.
 For an existing post use the corresponding edit command. Check the result
 even on failure. Some uploads can succeed and the post can already exist.
 Verify that each local image was replaced by a hosted URL. Report partial

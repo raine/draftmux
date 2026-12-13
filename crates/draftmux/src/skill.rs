@@ -440,7 +440,10 @@ mod tests {
         assert!(super::BODY.contains("--json"));
         assert!(super::BODY.contains(".attachments[$i]"));
         assert!(super::BODY.contains("--attach \"$image\""));
-        assert!(super::BODY.contains("jq -j '.body' <<<\"$draft\" | mdfmt"));
+        assert!(super::BODY.contains("Use the text exactly as it is"));
+        assert!(super::BODY.contains("jq -j '.body' | gh pr create"));
+        assert!(super::BODY.contains("jq -j '.body' <<<\"$draft\" >| \"$body\""));
+        assert!(!super::BODY.contains("| mdfmt"));
         assert!(super::BODY.contains("Never retry creation blindly"));
         assert!(!super::BODY.contains("--body-file \"$p\""));
     }
