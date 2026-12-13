@@ -60,6 +60,55 @@ fn autolinks() {
 }
 
 #[test]
+fn preview_images_keep_comment_mapping_and_rich_copy_links() {
+    let source = "one\ntwo [![**CI**](https://img.example/a.png)](https://ci.example) ![ ](docs/shot%201.png) end";
+    let (preview, map) = github::parse_preview_mapped(source);
+    assert_eq!(preview, github::parse_preview(source));
+    let (copy, copy_map) = github::parse_mapped(source);
+    assert_eq!(map, copy_map);
+    let markup::Block::Paragraph(spans) = &preview.blocks[0] else {
+        panic!()
+    };
+    assert_eq!(
+        spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+        "one\ntwo CI shot 1.png end"
+    );
+    let images: Vec<_> = spans.iter().filter(|s| s.image.is_some()).collect();
+    assert_eq!(images.len(), 2);
+    assert_eq!(
+        images[0].image.as_ref().unwrap().src,
+        "https://img.example/a.png"
+    );
+    assert_eq!(images[0].link.as_deref(), Some("https://ci.example"));
+    assert_eq!(images[1].image.as_ref().unwrap().src, "docs/shot%201.png");
+    assert_eq!(
+        markup::rich_text::pasted_mapped(&preview, &map),
+        (preview.clone(), map)
+    );
+    assert_eq!(markup::rich_text::pasted(&preview), preview);
+    let html = markup::rich_text::html(&copy);
+    assert!(!html.contains("<img"));
+    assert!(html.contains("href=\"https://ci.example\""));
+    assert!(html.contains("shot 1.png"));
+}
+
+#[test]
+fn preview_only_loads_markdown_images() {
+    let source = "one\ntwo <img src=\"https://example.org/a.png\"> [link](https://example.org/b.png) `![](c.png)`";
+    assert_eq!(
+        github::parse_preview_mapped(source),
+        github::parse_mapped(source)
+    );
+    let (preview, map) = github::parse_preview_mapped("![](logo.png) next");
+    assert_eq!(map, github::parse_mapped("![](logo.png) next").1);
+    let markup::Block::Paragraph(spans) = &preview.blocks[0] else {
+        panic!()
+    };
+    assert_eq!(spans[0].text, "logo.png");
+    assert!(spans[0].image.is_some());
+}
+
+#[test]
 fn images() {
     insta::assert_snapshot!(snapshot(
         "![alt text](https://img.example/a.png)\n\n\

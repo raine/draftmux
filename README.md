@@ -26,7 +26,12 @@ https://github.com/user-attachments/assets/c01af06e-e89b-432c-b077-e68d4e0b0148
   your message. On pi and opencode, your skills
   come along.
 - **A preview of the destination.** See the draft as it will look on GitHub, in
-  Slack, as rich text or as plain text while you write.
+  Slack, as rich text or as plain text while you write. GitHub comments,
+  GitHub files and Rich Text previews automatically fetch HTTP and HTTPS
+  images referenced by Markdown, including when you open a draft. The
+  image host sees the request. In a linked file, relative image paths
+  resolve from the file's directory within its repository. GitHub copy
+  keeps the Markdown and rich copy uses links. Neither uploads local files.
 - **Alternatives for any passage.** Select text for rewordings, a shorter or
   tighter version, or your own actions. They load in the background while you
   keep writing, for as many passages as you like.

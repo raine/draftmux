@@ -78,6 +78,8 @@ fn fetch(url: &str, user_agent: &str) -> anyhow::Result<Response<AsyncBody>> {
         "curl"
     });
     command
+        // A Markdown destination is one URL, even with brackets or braces.
+        .arg("--globoff")
         .args(["--fail", "--silent", "--show-error", "--location"])
         .args(["--proto", "=http,https", "--proto-redir", "=http,https"])
         .args(["--connect-timeout", "10"])

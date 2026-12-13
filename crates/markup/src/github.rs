@@ -30,6 +30,17 @@ pub fn parse_mapped(markdown: &str) -> (Document, SourceMap) {
     Walk::new(markdown, true, false).document()
 }
 
+/// Comment syntax with inline Markdown pictures for draft previews.
+/// Other consumers, including rich copy and chat, keep alt-text links.
+pub fn parse_preview(markdown: &str) -> Document {
+    Walk::preview(markdown, false).document().0
+}
+
+/// [`parse_preview`] with the source ranges used by draft review.
+pub fn parse_preview_mapped(markdown: &str) -> (Document, SourceMap) {
+    Walk::preview(markdown, true).document()
+}
+
 /// [`parse`] as GitHub renders a file in a repository: a single newline
 /// inside a paragraph is a space, and HTML renders. Hard breaks still break
 /// the line.
@@ -77,6 +88,7 @@ struct Walk<'s> {
     soft_break: &'static str,
     /// HTML renders instead of showing as written.
     html: bool,
+    images: bool,
     /// Byte offset of each line's start.
     lines: Vec<usize>,
     /// Character references decoded so far.
@@ -108,8 +120,16 @@ impl<'s> Walk<'s> {
             mapped,
             soft_break: if file { " " } else { "\n" },
             html: file,
+            images: file,
             lines,
             entities: RefCell::default(),
+        }
+    }
+
+    fn preview(source: &'s str, mapped: bool) -> Self {
+        Self {
+            images: true,
+            ..Self::new(source, mapped, false)
         }
     }
 
@@ -333,11 +353,23 @@ impl<'s> Walk<'s> {
                     let source = self.inline_range(node, cell);
                     self.inline_html(html, source, style, link, out);
                 }
-                NodeValue::Image(target) if self.html => {
+                NodeValue::Image(target) if self.images => {
                     let mut alt = Inline::default();
                     self.collect_spans(node, SpanStyle::default(), None, cell, &mut alt);
-                    let text = alt.spans.iter().map(|span| span.text.as_str()).collect();
+                    let mut text: String =
+                        alt.spans.iter().map(|span| span.text.as_str()).collect();
                     let url = target.url.to_string();
+                    // Keep the comment's fallback text and its source range
+                    // even when a picture occupies its place in the preview.
+                    if !self.html && text.trim().is_empty() {
+                        text = crate::file_name(&url);
+                        if self.mapped {
+                            let source = self.inline_range(node, cell);
+                            out.pieces.whole(&text, source, self.source);
+                        }
+                    } else {
+                        out.pieces.append(alt.pieces);
+                    }
                     out.spans.push(Span {
                         text,
                         style: leaf_style,
@@ -353,7 +385,6 @@ impl<'s> Walk<'s> {
                             align: crate::VAlign::Baseline,
                         })),
                     });
-                    out.pieces.append(alt.pieces);
                 }
                 NodeValue::HtmlInline(html) if is_html_comment(html) => {}
                 NodeValue::HtmlInline(html) => {

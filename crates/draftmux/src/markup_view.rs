@@ -19,10 +19,10 @@ pub fn preview(target: Target, text: &str) -> Document {
     let draft = markup::frontmatter::parse(text);
     let text = draft.body;
     match target {
-        Target::Github => markup::github::parse(text),
+        Target::Github => markup::github::parse_preview(text),
         Target::GithubFile => markup::github::parse_file(text),
         Target::Slack => markup::slack::parse(text),
-        Target::Rich => markup::rich_text::pasted(&markup::github::parse(text)),
+        Target::Rich => markup::rich_text::pasted(&markup::github::parse_preview(text)),
         Target::Plain => markup::plain::parse(text),
     }
 }
@@ -47,7 +47,7 @@ pub fn preview_mapped(target: Target, text: &str) -> Mapped {
     let (draft, field_map) = markup::frontmatter::parse_mapped(text);
     let body = draft.body;
     let (document, map) = match target {
-        Target::Github => markup::github::parse_mapped(body),
+        Target::Github => markup::github::parse_preview_mapped(body),
         Target::GithubFile => markup::github::parse_file_mapped(body),
         Target::Slack => {
             let (document, map) = markup::slack::parse_mapped(body);
@@ -55,7 +55,7 @@ pub fn preview_mapped(target: Target, text: &str) -> Mapped {
             (document, map)
         }
         Target::Rich => {
-            let (document, map) = markup::github::parse_mapped(body);
+            let (document, map) = markup::github::parse_preview_mapped(body);
             markup::rich_text::pasted_mapped(&document, &map)
         }
         Target::Plain => markup::plain::parse_mapped(body),
