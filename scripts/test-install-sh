@@ -18,7 +18,7 @@ fail() {
 
 # A release VERSION whose command prints "VERSION ARGS".
 release() {
-  local dir="$tmp/releases/download/v$1" name="Draftmux-$1-arm64-app"
+  local dir="$tmp/releases/download/v$1" name="Draftmux-$1-${2:-arm64}-app"
   mkdir -p "$dir" "$tmp/build/$1"
   printf '#!/bin/sh\necho "%s $*"\n' "$1" >"$tmp/build/$1/draftmux"
   "$script_dir/assemble-macos-app" "$tmp/build/$1/draftmux" "$1" "$tmp/build/$1" >/dev/null
@@ -35,7 +35,15 @@ cat >"$tmp/stubs/failing-mv" <<'STUB'
 case $1 in */.Draftmux-install.*/Draftmux.app) exit 1 ;; esac
 exec /bin/mv "$@"
 STUB
-chmod +x "$tmp/stubs/codesign" "$tmp/stubs/failing-mv"
+cat >"$tmp/stubs/uname" <<'STUB'
+#!/bin/sh
+case $1 in
+  -s) echo Darwin ;;
+  -m) echo "${TEST_ARCH:-arm64}" ;;
+  *) exec /usr/bin/uname "$@" ;;
+esac
+STUB
+chmod +x "$tmp/stubs/uname" "$tmp/stubs/codesign" "$tmp/stubs/failing-mv"
 
 # Installs VERSION into the home directory $tmp/HOME.
 run() {
@@ -49,6 +57,12 @@ reject() {
     fail "accepted invalid install: $*"
   fi
 }
+
+release 1.1.0 x86_64
+TEST_ARCH=x86_64 run 1.1.0 intel || fail "Intel install failed: $(<"$tmp/install.log")"
+[[ $("$tmp/intel/.local/bin/draftmux" x) == "1.1.0 x" ]] || fail "wrong Intel app"
+TEST_ARCH=ppc reject 1.1.0 unsupported
+grep -q "unsupported macOS architecture" "$tmp/install.log" || fail "unexpected failure: $(<"$tmp/install.log")"
 
 release 1.0.0
 release 2.0.0

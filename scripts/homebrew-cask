@@ -2,20 +2,20 @@
 # Prints the Homebrew cask for a release's Draftmux disk image.
 #
 #   VERSION        the release version, MAJOR.MINOR.PATCH
-#   CHECKSUM_FILE  the image's .sha256 file, as written by release-macos
-#   URL            where the image is downloaded from; may use #{version}
+#   CHECKSUM_DIR  directory containing both disk image checksums
+#   URL            where the image is downloaded from; must contain #{arch}, may use #{version}
 #   HOMEPAGE       the project's homepage
 #
-# Builds are arm64 only. Uninstalling and zap leave drafts and settings in
+# Uninstalling and zap leave drafts and settings in
 # ~/Library/Application Support/Draftmux: they are the user's writing.
 set -euo pipefail
 
 if [[ $# -ne 4 ]]; then
-  echo "usage: homebrew-cask VERSION CHECKSUM_FILE URL HOMEPAGE" >&2
+  echo "usage: homebrew-cask VERSION CHECKSUM_DIR URL HOMEPAGE" >&2
   exit 2
 fi
 version=$1
-checksum_file=$2
+checksum_dir=$2
 url=$3
 homepage=$4
 if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -28,23 +28,31 @@ for value in "$url" "$homepage"; do
     exit 2
   fi
 done
-if [[ ! -f $checksum_file ]]; then
-  echo "checksum file not found: $checksum_file" >&2
+if [[ $url != *'#{arch}'* ]]; then
+  echo 'disk image URL must contain #{arch}' >&2
   exit 2
 fi
-sha=$(awk '{print $1; exit}' "$checksum_file")
-if [[ ! $sha =~ ^[0-9a-f]{64}$ ]]; then
-  echo "invalid checksum in $checksum_file" >&2
-  exit 1
-fi
+checksum() {
+  local file="$checksum_dir/Draftmux-$version-$1.sha256" sha
+  sha=$(awk '{print $1; exit}' "$file") || return 1
+  if [[ ! $sha =~ ^[0-9a-f]{64}$ ]]; then
+    echo "invalid checksum in $file" >&2
+    return 1
+  fi
+  echo "$sha"
+}
+arm_sha=$(checksum arm64)
+intel_sha=$(checksum x86_64)
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 identifier=$(plutil -extract CFBundleIdentifier raw "$script_dir/../macos/Info.plist")
 
 cat <<EOF
 cask "draftmux" do
+  arch arm: "arm64", intel: "x86_64"
+
   version "${version}"
-  sha256 "${sha}"
+  sha256 arm: "${arm_sha}", intel: "${intel_sha}"
 
   url "${url}"
   name "Draftmux"
@@ -53,7 +61,6 @@ cask "draftmux" do
 
   # The app replaces itself with new releases.
   auto_updates true
-  depends_on arch: :arm64
 
   app "Draftmux.app"
   binary "#{appdir}/Draftmux.app/Contents/MacOS/draftmux"

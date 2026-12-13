@@ -3,14 +3,14 @@
 # target/macos-release/VERSION: the app signed with Developer ID, notarized
 # and stapled, inside a disk image that is itself signed, notarized and
 # stapled, plus the image's .sha256. The stapled app is also archived as
-# Draftmux-VERSION-arm64-app.tar.gz with its .sha256, which the app's
+# Draftmux-VERSION-ARCH-app.tar.gz with its .sha256, which the app's
 # automatic updates install. Submits both to Apple's notary service but
-# publishes nothing; publish all four files on the vVERSION GitHub release
-# of raine/draftmux, and generate the Homebrew cask from the image's .sha256
-# with scripts/homebrew-cask.
+# publishes nothing. Use separate CARGO_TARGET_DIRs for each architecture
+# when building both locally. Publish all four files per architecture and
+# pass the directory containing both image checksums to scripts/homebrew-cask.
 #
 # Needs the signing variables of scripts/sign-macos-release and the App Store
-# Connect variables of scripts/notarize-macos-release. Builds are arm64 only.
+# Connect variables of scripts/notarize-macos-release.
 set -euo pipefail
 
 if [[ $# -ne 0 ]]; then
@@ -21,10 +21,11 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 scripts="$root/scripts"
 
 # Fail before the long build when anything later would.
-if [[ $(uname -m) != arm64 ]]; then
-  echo "releases are built on Apple silicon (arm64) only" >&2
-  exit 2
-fi
+case ${CARGO_BUILD_TARGET:-$(uname -m)} in
+  arm64 | aarch64-apple-darwin) arch=arm64 ;;
+  x86_64 | x86_64-apple-darwin) arch=x86_64 ;;
+  *) echo "unsupported macOS release architecture" >&2; exit 2 ;;
+esac
 secrets=(APPLE_DEVELOPER_ID_CERT_BASE64 APPLE_DEVELOPER_ID_CERT_PASSWORD ASC_KEY_P8)
 missing=()
 for name in "${secrets[@]}" APPLE_DEVELOPER_ID_IDENTITY APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID; do
@@ -52,6 +53,11 @@ unset_secrets=()
 for name in "${secrets[@]}"; do unset_secrets+=(-u "$name"); done
 built="$(env "${unset_secrets[@]}" "$scripts/bundle")"
 
+if [[ $(lipo -archs "$built/Contents/MacOS/draftmux") != "$arch" ]]; then
+  echo "expected a $arch binary in $built" >&2
+  exit 1
+fi
+
 mkdir -p "$out"
 app="$out/Draftmux.app"
 ditto "$built" "$app"
@@ -59,7 +65,7 @@ ditto "$built" "$app"
 "$scripts/notarize-macos-release" "$app"
 
 # The image holds the stapled app, so it installs offline without prompts.
-dmg="$out/Draftmux-$version-arm64.dmg"
+dmg="$out/Draftmux-$version-$arch.dmg"
 "$scripts/create-macos-dmg" "$app" "$dmg"
 "$scripts/sign-macos-release" "$dmg"
 "$scripts/notarize-macos-release" "$dmg"
@@ -67,7 +73,7 @@ dmg="$out/Draftmux-$version-arm64.dmg"
 (cd "$out" && shasum -a 256 "$(basename "$dmg")" >"$(basename "$dmg" .dmg).sha256")
 
 # Updates check the archive's checksum, then the app's Developer ID signature.
-archive="Draftmux-$version-arm64-app"
+archive="Draftmux-$version-$arch-app"
 tar --no-mac-metadata -C "$out" -czf "$out/$archive.tar.gz" Draftmux.app
 (cd "$out" && shasum -a 256 "$archive.tar.gz" >"$archive.sha256")
 echo "Released $dmg and $out/$archive.tar.gz"

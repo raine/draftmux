@@ -212,7 +212,7 @@ html.demo-open { overflow: hidden; }
       <svg class="only-light" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="2.9"/><path d="M8 1.2v1.5M8 13.3v1.5M1.2 8h1.5M13.3 8h1.5M3.2 3.2l1.05 1.05M11.75 11.75l1.05 1.05M3.2 12.8l1.05-1.05M11.75 4.25l1.05-1.05"/></svg>
       <svg class="only-dark" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M13.4 9.6A5.6 5.6 0 0 1 6.4 2.6a5.7 5.7 0 1 0 7 7Z"/></svg>
     </button>
-    <a class="download sm" id="nav-download" data-asset="mac" href="https://github.com/raine/draftmux/releases/latest"><svg aria-hidden="true"><use href="#arrow"/></svg>Download</a>
+    <a class="download sm" id="nav-download" href="https://github.com/raine/draftmux/releases/latest"><svg aria-hidden="true"><use href="#arrow"/></svg>Download</a>
   </nav>
 </header>
 
@@ -230,8 +230,8 @@ html.demo-open { overflow: hidden; }
       <h1>Polish what your agent writes before it goes out</h1>
       <div class="cta" id="cta">
         <div id="cta-download">
-          <a class="download" data-asset="mac" href="https://github.com/raine/draftmux/releases/latest"><svg aria-hidden="true"><use href="#arrow"/></svg>Download for macOS</a>
-          <p class="cta-meta"><span data-version></span>Apple silicon, macOS 11 or later · <a data-asset="linux-x86_64" href="https://github.com/raine/draftmux/releases/latest">Linux</a> · <a data-asset="windows" href="https://github.com/raine/draftmux/releases/latest">Windows</a></p>
+          <a class="download" data-asset="mac" href="https://github.com/raine/draftmux/releases/latest"><svg aria-hidden="true"><use href="#arrow"/></svg>Download for Apple silicon</a>
+          <p class="cta-meta"><span data-version></span>macOS 11 or later · <a data-asset="mac-intel" href="https://github.com/raine/draftmux/releases/latest">Intel Mac</a> · <a data-asset="linux-x86_64" href="https://github.com/raine/draftmux/releases/latest">Linux</a> · <a data-asset="windows" href="https://github.com/raine/draftmux/releases/latest">Windows</a></p>
           <p class="cta-meta">On macOS, after installing the download, choose Draftmux › Install Command Line Tool… so Pi and Claude Code can run <code>draftmux</code>.</p>
         </div>
         <div class="install" id="install">
@@ -553,7 +553,7 @@ $('copy').addEventListener('click', () => {
 });
 
 // ---------- download for the visitor's platform ----------
-// The page as written offers the macOS build. ?os=linux, windows or other
+// The page as written offers both macOS builds. ?os=linux, windows or other
 // shows what those visitors get.
 const os = (() => {
   const forced = new URLSearchParams(location.search).get('os');
@@ -568,19 +568,21 @@ const os = (() => {
 const arrow = '<svg aria-hidden="true"><use href="#arrow"/></svg>';
 const link = (asset, text, cls) => `<a ${cls ? `class="${cls}" ` : ''}data-asset="${asset}" href="${RELEASES}">${text}</a>`;
 
-if (os === 'linux') {
+if (os === 'mac') {
+  $('nav-download').href = '#cta';
+} else if (os === 'linux') {
   const arm = /aarch64|arm64/i.test(navigator.userAgent);
   const [mine, other, otherName] = arm ? ['linux-aarch64', 'linux-x86_64', 'x86_64'] : ['linux-x86_64', 'linux-aarch64', 'arm64'];
   $('cta-download').innerHTML = `
     ${link(mine, `${arrow}Download for Linux`, 'download')}
-    <p class="cta-meta"><span data-version></span>${arm ? 'arm64' : 'x86_64'}, glibc 2.35 or later · ${link(other, otherName)} · ${link('mac', 'macOS')}</p>`;
+    <p class="cta-meta"><span data-version></span>${arm ? 'arm64' : 'x86_64'}, glibc 2.35 or later · ${link(other, otherName)} · ${link('mac', 'Apple silicon')} · ${link('mac-intel', 'Intel Mac')}</p>`;
   $('nav-download').dataset.asset = mine;
   // The Homebrew cask installs the macOS app.
   for (const tab of $('install').querySelectorAll('.install-tab')) tab.remove();
 } else if (os === 'windows') {
   $('cta-download').innerHTML = `
     ${link('windows', `${arrow}Download for Windows`, 'download')}
-    <p class="cta-meta"><span data-version></span>x64, Windows 10 version 1803 or later · ${link('mac', 'macOS')} · ${link('linux-x86_64', 'Linux')}</p>`;
+    <p class="cta-meta"><span data-version></span>x64, Windows 10 version 1803 or later · ${link('mac', 'Apple silicon')} · ${link('mac-intel', 'Intel Mac')} · ${link('linux-x86_64', 'Linux')}</p>`;
   $('nav-download').dataset.asset = 'windows';
   for (const tab of $('install').querySelectorAll('.install-tab')) tab.remove();
   $('install').querySelector('.prompt').textContent = 'PS>';
@@ -591,14 +593,14 @@ if (os === 'linux') {
       ${link('mac', `${arrow}macOS`, 'download alt')}
       ${link('linux-x86_64', `${arrow}Linux`, 'download alt')}
     </div>
-    <p class="cta-meta"><span data-version></span>Apple silicon Macs, Linux on x86_64 or ${link('linux-aarch64', 'arm64')}, and ${link('windows', 'Windows')} on x64</p>`;
+    <p class="cta-meta"><span data-version></span>Apple silicon or ${link('mac-intel', 'Intel Macs')}, Linux on x86_64 or ${link('linux-aarch64', 'arm64')}, and ${link('windows', 'Windows')} on x64</p>`;
   $('nav-download').remove();
   $('install').remove();
 }
 
 // Download links lead to the latest release's page until its files are known,
 // then straight to the file.
-const SUFFIX = { mac: '-arm64.dmg', 'linux-x86_64': '-linux-x86_64.tar.gz', 'linux-aarch64': '-linux-aarch64.tar.gz', windows: '-windows-x86_64.zip' };
+const SUFFIX = { 'mac-intel': '-x86_64.dmg', mac: '-arm64.dmg', 'linux-x86_64': '-linux-x86_64.tar.gz', 'linux-aarch64': '-linux-aarch64.tar.gz', windows: '-windows-x86_64.zip' };
 async function latestRelease() {
   try {
     const cached = JSON.parse(sessionStorage.getItem('release'));

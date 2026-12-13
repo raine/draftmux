@@ -1,6 +1,6 @@
 name: Release
 
-# A v* tag publishes a GitHub release of the signed, notarized macOS build,
+# A v* tag publishes a GitHub release of the signed, notarized macOS builds,
 # of the x86_64 and arm64 Linux builds, which installed copies pick up
 # through the app's automatic updates, and of the x64 Windows build. Running the workflow by hand builds,
 # signs and notarizes the same files and keeps them as workflow artifacts
@@ -22,6 +22,9 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   macos:
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     runs-on: macos-15
     timeout-minutes: 120
     outputs:
@@ -38,14 +41,16 @@ jobs:
           fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
       - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release
+          key: release-${{ matrix.target }}
       # The cache restores target/, including an earlier run's release
       # output, which scripts/release-macos refuses to replace.
       - run: rm -rf target/macos-release
       - name: Build, sign and notarize
         env:
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
           APPLE_DEVELOPER_ID_CERT_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_BASE64 }}
           APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
           APPLE_DEVELOPER_ID_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_IDENTITY }}
@@ -56,7 +61,7 @@ jobs:
         run: scripts/release-macos
       - uses: actions/upload-artifact@v4
         with:
-          name: draftmux-${{ steps.version.outputs.version }}-macos
+          name: draftmux-${{ steps.version.outputs.version }}-macos-${{ matrix.target }}
           path: |
             target/macos-release/${{ steps.version.outputs.version }}/*.dmg
             target/macos-release/${{ steps.version.outputs.version }}/*.tar.gz
@@ -203,15 +208,16 @@ jobs:
           path: tap
       - uses: actions/download-artifact@v4
         with:
-          name: draftmux-${{ needs.macos.outputs.version }}-macos
+          pattern: draftmux-${{ needs.macos.outputs.version }}-macos-*
+          merge-multiple: true
           path: dist
       - name: Write the cask and push it to the tap
         env:
           VERSION: ${{ needs.macos.outputs.version }}
         run: |
           mkdir -p tap/Casks
-          scripts/homebrew-cask "$VERSION" "dist/Draftmux-$VERSION-arm64.sha256" \
-            'https://github.com/raine/draftmux/releases/download/v#{version}/Draftmux-#{version}-arm64.dmg' \
+          scripts/homebrew-cask "$VERSION" dist \
+            'https://github.com/raine/draftmux/releases/download/v#{version}/Draftmux-#{version}-#{arch}.dmg' \
             https://github.com/raine/draftmux >tap/Casks/draftmux.rb
           cd tap
           git config user.name "github-actions[bot]"

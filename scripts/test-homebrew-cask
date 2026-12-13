@@ -17,20 +17,23 @@ expect() {
 }
 
 sha=$(printf '%064d' 1)
-printf '%s  Draftmux-1.2.3-arm64.dmg\n' "$sha" >"$tmp/dmg.sha256"
-url='https://example.com/releases/v#{version}/Draftmux-#{version}-arm64.dmg'
+printf '%s  Draftmux-1.2.3-arm64.dmg\n' "$sha" >"$tmp/Draftmux-1.2.3-arm64.sha256"
+intel_sha=$(printf '%064d' 2)
+printf '%s  Draftmux-1.2.3-x86_64.dmg\n' "$intel_sha" >"$tmp/Draftmux-1.2.3-x86_64.sha256"
+url='https://example.com/releases/v#{version}/Draftmux-#{version}-#{arch}.dmg'
 homepage=https://example.com/draftmux
 
-"$generate" 1.2.3 "$tmp/dmg.sha256" "$url" "$homepage" >"$tmp/draftmux.rb"
+"$generate" 1.2.3 "$tmp" "$url" "$homepage" >"$tmp/draftmux.rb"
 ruby -c "$tmp/draftmux.rb" >/dev/null || fail "cask is not valid Ruby"
 
 expect 'cask "draftmux" do'
 expect 'version "1.2.3"'
-expect "sha256 \"$sha\""
+expect 'arch arm: "arm64", intel: "x86_64"'
+expect "sha256 arm: \"$sha\", intel: \"$intel_sha\""
 expect "url \"$url\""
 expect "homepage \"$homepage\""
 expect 'auto_updates true'
-expect 'depends_on arch: :arm64'
+if grep -q 'depends_on arch' "$tmp/draftmux.rb"; then fail "architecture restricted"; fi
 expect 'app "Draftmux.app"'
 expect 'binary "#{appdir}/Draftmux.app/Contents/MacOS/draftmux"'
 
@@ -69,14 +72,17 @@ reject() {
     fail "accepted invalid input: $*"
   fi
 }
-reject v1.2.3 "$tmp/dmg.sha256" "$url" "$homepage"
-reject 1.2.3-rc.1 "$tmp/dmg.sha256" "$url" "$homepage"
-reject 1.2.3 "$tmp/dmg.sha256" "$url"
+reject v1.2.3 "$tmp" "$url" "$homepage"
+reject 1.2.3-rc.1 "$tmp" "$url" "$homepage"
+reject 1.2.3 "$tmp" "$url"
 reject 1.2.3 "$tmp/missing.sha256" "$url" "$homepage"
-reject 1.2.3 "$tmp/dmg.sha256" "http://example.com/x.dmg" "$homepage"
-reject 1.2.3 "$tmp/dmg.sha256" 'https://example.com/"x.dmg' "$homepage"
-reject 1.2.3 "$tmp/dmg.sha256" "$url" ''
-printf 'not-a-checksum  Draftmux.dmg\n' >"$tmp/bad.sha256"
-reject 1.2.3 "$tmp/bad.sha256" "$url" "$homepage"
+reject 1.2.3 "$tmp" 'http://example.com/#{arch}.dmg' "$homepage"
+reject 1.2.3 "$tmp" 'https://example.com/"#{arch}.dmg' "$homepage"
+reject 1.2.3 "$tmp" "$url" ''
+reject 1.2.3 "$tmp" 'https://example.com/arm64.dmg' "$homepage"
+rm "$tmp/Draftmux-1.2.3-x86_64.sha256"
+reject 1.2.3 "$tmp" "$url" "$homepage"
+printf 'not-a-checksum  Draftmux.dmg\n' >"$tmp/Draftmux-1.2.3-x86_64.sha256"
+reject 1.2.3 "$tmp" "$url" "$homepage"
 
-echo "ok: cask installs the arm64 disk image, links draftmux and zaps only preferences, caches and saved state; invalid versions, checksums and URLs rejected"
+echo "ok: cask installs the matching disk image, links draftmux and zaps only preferences, caches and saved state; invalid versions, checksums and URLs rejected"

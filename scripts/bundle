@@ -20,7 +20,8 @@ esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
-out="$target_dir/$profile/Draftmux.app"
+build_dir="$target_dir/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}$profile"
+out="$build_dir/Draftmux.app"
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/crates/draftmux/Cargo.toml" | head -n 1)"
 if [[ -z "$version" ]]; then
@@ -32,9 +33,9 @@ cargo_args=(--locked -p draftmux --manifest-path "$root/Cargo.toml" --target-dir
 if [[ $profile == release ]]; then cargo_args+=(--release); fi
 cargo build "${cargo_args[@]}" >&2
 
-staging="$(mktemp -d "$target_dir/$profile/.bundle.XXXXXX")"
+staging="$(mktemp -d "$build_dir/.bundle.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
-app="$("$root/scripts/assemble-macos-app" "$target_dir/$profile/draftmux" "$version" "$staging")"
+app="$("$root/scripts/assemble-macos-app" "$build_dir/draftmux" "$version" "$staging")"
 identifier="$(plutil -extract CFBundleIdentifier raw "$root/macos/Info.plist")"
 codesign --force --identifier "$identifier" --sign - "$app" >&2
 codesign --verify --strict "$app"

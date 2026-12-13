@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/raine/draftmux/main/install.sh | sh
 #
-# macOS (Apple silicon): Draftmux.app in /Applications, or ~/Applications when
+# macOS (Apple silicon or Intel): Draftmux.app in /Applications, or ~/Applications when
 # /Applications isn't writable, after checking its Developer ID signature.
 # Linux (x86_64, arm64): the app tree in ~/.local/lib/draftmux. Both link
 # the draftmux command into ~/.local/bin. Running it again updates Draftmux.
@@ -52,7 +52,11 @@ fetch() {
 }
 
 install_macos() {
-  [ "$(uname -m)" = arm64 ] || fail "Draftmux for macOS needs an Apple silicon Mac"
+  arch=$(uname -m)
+  case $arch in
+    arm64 | x86_64) ;;
+    *) fail "unsupported macOS architecture: $arch" ;;
+  esac
   need codesign
   dir="${DRAFTMUX_APP_DIR:-/Applications}"
   if [ -z "${DRAFTMUX_APP_DIR:-}" ] && [ ! -w "$dir" ]; then dir="$HOME/Applications"; fi
@@ -74,7 +78,7 @@ install_macos() {
     esac
   fi
 
-  name="Draftmux-$version-arm64-app"
+  name="Draftmux-$version-$arch-app"
   fetch "$name.tar.gz" "$name.sha256"
   mkdir extracted
   tar -xzf "$name.tar.gz" -C extracted

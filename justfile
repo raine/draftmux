@@ -101,8 +101,8 @@ release-linux:
 release-windows:
     scripts/release-windows
 
-# Print the Homebrew cask for a release disk image
-homebrew-cask VERSION CHECKSUM_FILE URL HOMEPAGE:
+# Print the Homebrew cask for both macOS disk images
+homebrew-cask VERSION CHECKSUM_DIR URL HOMEPAGE:
     scripts/homebrew-cask "$@"
 
 # Regenerate macos/dmg from background.svg (needs rsvg-convert and uv)

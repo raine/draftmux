@@ -57,7 +57,7 @@ irm https://raw.githubusercontent.com/raine/draftmux/main/install.ps1 | iex
 
 ### macOS
 
-Requires an Apple silicon Mac with macOS 11 or later. The script installs
+Requires an Apple silicon or Intel Mac with macOS 11 or later. The script installs
 `Draftmux.app` in `/Applications`. With Homebrew, instead:
 
 ```sh
@@ -67,7 +67,8 @@ brew install --cask raine/draftmux/draftmux
 Draftmux keeps itself up to date either way.
 
 To install from the disk image instead, download the `.dmg` from the
-[latest release](https://github.com/raine/draftmux/releases/latest) and drag
+[latest release](https://github.com/raine/draftmux/releases/latest) for your Mac
+(`arm64` for Apple silicon or `x86_64` for Intel) and drag
 Draftmux into Applications. The disk image doesn't install the `draftmux`
 command that the agent skills run: open Draftmux from
 Applications and choose **Draftmux › Install Command Line Tool…**, which the
