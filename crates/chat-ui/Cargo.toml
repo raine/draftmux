@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+base64 = "0.22.1"
 draftmux-agent = { path = "../agent" }
 draftmux-core = { path = "../core" }
 draftmux-markup-view = { path = "../markup-view" }
@@ -13,6 +14,7 @@ draftmux-ui = { path = "../ui" }
 editor = { path = "../editor" }
 futures = "0.3"
 gpui.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

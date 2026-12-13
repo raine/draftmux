@@ -101,7 +101,9 @@ impl Script {
                     self.editor.load(&text);
                     self.session.loaded(epoch, &self.editor.text);
                 }
-                Effect::Prompt { text, saved } => self.prompts.push((text, saved)),
+                Effect::Prompt { content, saved } => self
+                    .prompts
+                    .push((draftmux_agent::content_text(&content), saved)),
                 Effect::AskOutsideEdit(question) => self.questions.push(question),
                 Effect::Offer(text) => self.offers.push(text),
                 Effect::ReplaceRange {
@@ -265,7 +267,7 @@ impl Script {
     /// The user sends `message` to the selected draft's agent, which starts
     /// from the saved text.
     pub fn send(&mut self, message: &str) {
-        let outcome = self.session.send(message.to_owned(), message);
+        let outcome = self.session.send(draftmux_agent::Content::text(message));
         self.apply(outcome);
     }
 

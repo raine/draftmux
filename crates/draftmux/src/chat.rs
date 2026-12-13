@@ -30,7 +30,7 @@ use draftmux_acp_rpc::AcpDraftAgent;
 use draftmux_agent::draft::DraftContext;
 use draftmux_agent::quote::{self, Quote};
 use draftmux_agent::transcript::Item;
-use draftmux_agent::{Agent, Content, Event, Events, content_text};
+use draftmux_agent::{Agent, Content, Event, Events};
 use draftmux_chat_ui::{
     AgentInfo, COMPOSER_RADIUS, Chat, ChatHost, StartedAgent, SwitchOffer, SwitchTarget,
     close_button, quote_label,
@@ -105,9 +105,9 @@ const CLAUDE_CONFIG: draftmux_claude_rpc::Config = draftmux_claude_rpc::Config {
 const QUOTES_SETTLE: Duration = Duration::from_millis(250);
 
 pub enum ChatEvent {
-    /// The user sent `text`, the prompt with any attached selection. Save
+    /// The user sent a prompt with any attached selections and images. Save
     /// the draft, then pass both to [`DraftChat::prompt`].
-    Send(String),
+    Send(Vec<Content>),
     /// The agent wrote draft `id`, selected or not; `text` is its new text.
     DraftWritten { id: String, text: String },
     /// Draft `id`'s agent is `running` a turn or not: reported whenever its
@@ -130,12 +130,6 @@ pub enum ChatEvent {
 }
 
 impl EventEmitter<ChatEvent> for DraftChat {}
-
-/// The user's own message in a prompt sent with [`ChatEvent::Send`],
-/// without the selection attached to it.
-pub fn message(prompt: &str) -> &str {
-    quote::parse(prompt).1
-}
 
 /// The drafts whose conversations the chat holds, by id, as last shown.
 type Drafts = Rc<RefCell<HashMap<String, Draft>>>;
@@ -197,7 +191,7 @@ impl DraftChat {
     fn chat_event(&mut self, event: &draftmux_chat_ui::ChatEvent, cx: &mut Context<Self>) {
         use draftmux_chat_ui::ChatEvent as Chat;
         let event = match event {
-            Chat::Send { content, .. } => ChatEvent::Send(content_text(content)),
+            Chat::Send { content, .. } => ChatEvent::Send(content.clone()),
             Chat::FilesChanged { id, written } => match written {
                 Some(text) => ChatEvent::DraftWritten {
                     id: id.clone(),
@@ -281,7 +275,7 @@ impl DraftChat {
 
     /// Drops `draft`'s conversation and agent, and starts its agent again
     /// from its descriptor, such as after it moved to another agent. The
-    /// composer keeps its text.
+    /// composer keeps its text and images.
     pub fn restart(&mut self, draft: &Draft, cx: &mut Context<Self>) {
         self.drafts
             .borrow_mut()
@@ -313,12 +307,17 @@ impl DraftChat {
         self.chat.update(cx, |chat, cx| chat.offer(text, cx));
     }
 
-    /// Sends `text` to the selected draft's agent. `saved` is the draft
+    /// Sends `content` to the selected draft's agent. `saved` is the draft
     /// text as saved for the agent, or why saving failed.
-    pub fn prompt(&mut self, text: String, saved: Result<String, String>, cx: &mut Context<Self>) {
+    pub fn prompt(
+        &mut self,
+        content: Vec<Content>,
+        saved: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
         let saved = saved.map_err(|err| format!("Couldn't save the draft before sending: {err}"));
         self.chat
-            .update(cx, |chat, cx| chat.prompt(Content::text(text), saved, cx));
+            .update(cx, |chat, cx| chat.prompt(content, saved, cx));
     }
 
     /// Sends `text` about the draft editor's selections, all of them even
@@ -338,7 +337,7 @@ impl DraftChat {
                 .collect();
             quotes.take(text, all, cx)
         });
-        cx.emit(ChatEvent::Send(prompt));
+        cx.emit(ChatEvent::Send(Content::text(prompt)));
         true
     }
 }
@@ -1261,6 +1260,106 @@ fn profile_label(dir: &std::path::Path, home: Option<&std::path::Path>) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn paste_and_drop_images_with_a_selection(cx: &mut gpui::TestAppContext) {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use draftmux_core::session::{Effect, Session};
+        use gpui::{ClipboardItem, ExternalPaths, FileDropEvent, Image, ImageFormat};
+
+        // The squares used in the pi image smoke test.
+        const RED: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR42mO4IyJCU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULAJ3LED19/LmKAAAAAElFTkSuQmCC";
+        const BLUE: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR42mMQ0XhGU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULAOAKiD0pqx7NAAAAAElFTkSuQmCC";
+        const PASTE: &str = editor::secondary!("v");
+        const MESSAGE: &str = "Name the two image colours in order. Reply with only two words.";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.png");
+        let image = Image::from_bytes(ImageFormat::Png, STANDARD.decode(RED).unwrap());
+        std::fs::write(&path, STANDARD.decode(BLUE).unwrap()).unwrap();
+        let draft = cx.update(|cx| {
+            theme::init(cx);
+            editor::init(cx);
+            init(cx);
+            cx.new(|cx| Editor::new("draft", cx))
+        });
+        let (chat, cx) = cx.add_window_view(|_, cx| DraftChat::new(draft.clone(), cx));
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|window, cx| {
+            // A session without a backing draft keeps this test offline.
+            chat.read(cx)
+                .chat
+                .clone()
+                .update(cx, |chat, cx| chat.set_session(Some("a"), cx));
+            window.focus(&chat.focus_handle(cx), cx);
+            draft.update(cx, |editor, cx| editor.select_range(0..5, cx));
+            let sent = sent.clone();
+            cx.subscribe(&chat, move |_, event, _| {
+                if let ChatEvent::Send(content) = event {
+                    sent.borrow_mut().push(content.clone());
+                }
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+        cx.write_to_clipboard(ClipboardItem::new_string(MESSAGE.into()));
+        cx.simulate_keystrokes(PASTE);
+        cx.write_to_clipboard(ClipboardItem::new_image(&image));
+        cx.simulate_keystrokes(PASTE);
+        let remove = cx.debug_bounds("remove-image-0").unwrap();
+        cx.simulate_click(remove.center(), gpui::Modifiers::default());
+        assert!(cx.debug_bounds("remove-image-0").is_none());
+        cx.simulate_keystrokes(PASTE);
+        assert!(cx.debug_bounds("remove-image-1").is_some());
+        let position = point(px(100.), px(100.));
+        // Drop directly after typing, without an intervening mouse move.
+        cx.simulate_event(FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths(vec![path].into()),
+        });
+        cx.simulate_event(FileDropEvent::Pending { position });
+        cx.simulate_event(FileDropEvent::Submit { position });
+        assert!(cx.debug_bounds("remove-image-2").is_some());
+        cx.simulate_keystrokes("enter");
+        assert!(cx.debug_bounds("remove-image-1").is_none());
+        assert_eq!(sent.borrow().len(), 1);
+        let mut session = Session::new(Store::new(dir.path()));
+        let outcome = session.send(sent.borrow_mut().pop().unwrap());
+        let [Effect::Prompt { content, .. }] = outcome.effects.as_slice() else {
+            panic!()
+        };
+        let square = |data: &str| {
+            Content::Image(draftmux_agent::Image {
+                media_type: "image/png".into(),
+                data: data.into(),
+            })
+        };
+        let quote = Quote::new("draft", 0..5).unwrap();
+        assert_eq!(
+            content,
+            &vec![
+                Content::Text(quote::prompt(MESSAGE, &[quote])),
+                square(RED),
+                square(BLUE)
+            ]
+        );
+        cx.update(|_, cx| assert_eq!(draft.read(cx).text(), "draft"));
+
+        cx.simulate_keystrokes(PASTE);
+        for id in ["b", "a"] {
+            cx.update(|_, cx| {
+                chat.read(cx)
+                    .chat
+                    .clone()
+                    .update(cx, |chat, cx| chat.set_session(Some(id), cx));
+            });
+            cx.run_until_parked();
+            cx.simulate_keystrokes("enter");
+            if id == "b" {
+                assert!(sent.borrow().is_empty());
+            }
+        }
+        assert_eq!(*sent.borrow(), [vec![square(RED)]]);
+    }
 
     #[test]
     fn header_profile_uses_only_the_drafts_directory() {

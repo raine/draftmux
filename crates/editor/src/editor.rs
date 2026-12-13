@@ -229,6 +229,8 @@ pub struct ContextMenuItem {
 pub type ContextMenuRenderer =
     Rc<dyn Fn(Vec<ContextMenuItem>, &mut Window, &mut App) -> AnyElement>;
 
+type PasteHandler = Box<dyn Fn(ClipboardItem, &mut App) -> Option<ClipboardItem>>;
+
 /// Emitted after the change it describes has been applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorEvent {
@@ -339,6 +341,7 @@ pub struct Editor {
     pub(crate) style: EditorStyle,
     pub(crate) buffer: Buffer,
     pub(crate) read_only: bool,
+    paste_handler: Option<PasteHandler>,
     pub(crate) scroll_y: Pixels,
     /// Set when the caret moved, so the next layout scrolls it into view.
     pub(crate) autoscroll: bool,
@@ -448,6 +451,7 @@ impl Editor {
             buffer,
             markdown: true,
             read_only: false,
+            paste_handler: None,
             scroll_y: Pixels::ZERO,
             autoscroll: false,
             layout: None,
@@ -1088,12 +1092,29 @@ impl Editor {
         }
     }
 
+    /// Lets a composer take attachments before the editor pastes text.
+    /// Return the item for ordinary text paste, or None to consume it.
+    pub fn set_paste_handler(
+        &mut self,
+        handler: impl Fn(ClipboardItem, &mut App) -> Option<ClipboardItem> + 'static,
+    ) {
+        self.paste_handler = Some(Box::new(handler));
+    }
+
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .filter(|text| !text.is_empty())
-        {
+        if self.read_only {
+            return;
+        }
+        let Some(mut item) = cx.read_from_clipboard() else {
+            return;
+        };
+        if let Some(handler) = &self.paste_handler {
+            let Some(rest) = handler(item, cx) else {
+                return;
+            };
+            item = rest;
+        }
+        if let Some(text) = item.text().filter(|text| !text.is_empty()) {
             self.user_edit(window, cx, |b| b.paste(&text));
         }
     }
@@ -1208,10 +1229,14 @@ impl Editor {
         }
         items.push(item("Copy", Box::new(Copy), selected));
         if !self.read_only {
-            let can_paste = cx
-                .read_from_clipboard()
-                .and_then(|item| item.text())
-                .is_some_and(|text| !text.is_empty());
+            let can_paste = cx.read_from_clipboard().is_some_and(|item| {
+                item.text().is_some()
+                    || (self.paste_handler.is_some()
+                        && item
+                            .entries()
+                            .iter()
+                            .any(|entry| matches!(entry, gpui::ClipboardEntry::Image(_))))
+            });
             items.push(item("Paste", Box::new(Paste), can_paste));
         }
         items.push(ContextMenuItem {

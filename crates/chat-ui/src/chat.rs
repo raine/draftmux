@@ -9,6 +9,8 @@
 //! a prompt and passes it on with [`Chat::prompt`], and follows the files
 //! the agent changes.
 
+mod images;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -102,6 +104,7 @@ pub struct Chat {
     /// Selection across the agent's messages.
     text_selection: Entity<TextSelection>,
     composer: Entity<Editor>,
+    next_image: usize,
     host: Rc<dyn ChatHost>,
     /// The send button's state and the one it is changing from.
     send_state: Cell<(SendState, SendState)>,
@@ -167,6 +170,7 @@ struct Session {
     activity_row: bool,
     /// The composer text left unsent when another draft was selected.
     unsent: String,
+    images: Vec<images::Attachment>,
     _events: Task<()>,
     /// The host's work for the agent ([`StartedAgent::tasks`]).
     _host_tasks: Vec<Task<()>>,
@@ -193,6 +197,17 @@ impl Focusable for Chat {
 impl Chat {
     pub fn new(host: Rc<dyn ChatHost>, cx: &mut Context<Self>) -> Self {
         let composer = theme::editor(composer_style, cx);
+        let chat = cx.weak_entity();
+        composer.update(cx, |editor, _| {
+            editor.set_paste_handler(move |item, cx| match images::pasted(item) {
+                Ok(sources) => {
+                    chat.update(cx, |chat, cx| chat.add_images(sources, cx))
+                        .ok();
+                    None
+                }
+                Err(text) => Some(text),
+            });
+        });
         cx.observe(&composer, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<Theme>(|this: &mut Self, cx| {
             let zoom = this.style_zoom;
@@ -213,6 +228,7 @@ impl Chat {
             current: None,
             text_selection,
             composer,
+            next_image: 0,
             host,
             send_state: Cell::new((SendState::Disabled, SendState::Disabled)),
             style: message_style(theme::get(cx)),
@@ -286,15 +302,20 @@ impl Chat {
 
     /// Drops session `id`'s conversation and agent, and starts its agent
     /// again, such as after it moved to another agent. The composer keeps
-    /// its text.
+    /// its text and images.
     pub fn restart(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.sessions.remove(id);
+        let images = self
+            .sessions
+            .remove(id)
+            .map(|s| s.images)
+            .unwrap_or_default();
         if self.current.as_deref() != Some(id) {
             return;
         }
         let unsent = self.composer.read(cx).text().to_owned();
         self.current = None;
         self.set_session(Some(id), cx);
+        self.sessions.get_mut(id).unwrap().images = images;
         self.composer.update(cx, |composer, cx| {
             composer.set_text(&unsent, cx);
             composer.select_range(unsent.len()..unsent.len(), cx);
@@ -484,6 +505,7 @@ impl Chat {
                             turned: HashMap::new(),
                             activity_row: false,
                             unsent: String::new(),
+                            images: Vec::new(),
                             _events: Task::ready(()),
                             _host_tasks: Vec::new(),
                         },
@@ -732,7 +754,9 @@ impl Chat {
     /// Puts `text` in the composer for the user to send, unless they have
     /// started a message there.
     pub fn offer(&mut self, text: &str, cx: &mut Context<Self>) {
-        if !self.composer.read(cx).text().trim().is_empty() {
+        if !self.composer.read(cx).text().trim().is_empty()
+            || self.session().is_some_and(|s| !s.images.is_empty())
+        {
             return;
         }
         self.composer.update(cx, |composer, cx| {
@@ -752,17 +776,34 @@ impl Chat {
         self.current.as_deref()
     }
 
+    fn composer_ready(&self, empty: bool) -> bool {
+        self.can_send()
+            && self.session().is_some_and(|s| {
+                (!empty || !s.images.is_empty())
+                    && s.images
+                        .iter()
+                        .all(|item| matches!(item.state, images::State::Ready { .. }))
+            })
+    }
+
     fn send(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).text().trim().to_owned();
         let Some(id) = self.current.clone() else {
             return;
         };
-        if text.is_empty() || !self.can_send() {
+        if !self.composer_ready(text.is_empty()) {
             return;
         }
         self.composer
             .update(cx, |editor, cx| editor.set_text("", cx));
-        let content = self.host.attach(&id, &text, cx);
+        let mut content = self.host.attach(&id, &text, cx);
+        content.retain(|part| !matches!(part, Content::Text(text) if text.is_empty()));
+        for item in self.sessions.get_mut(&id).unwrap().images.drain(..) {
+            let images::State::Ready { image, .. } = item.state else {
+                unreachable!()
+            };
+            content.push(Content::Image(image));
+        }
         cx.emit(ChatEvent::Send { id, content });
     }
 
@@ -970,7 +1011,7 @@ impl Chat {
             return activity_row(session, &palette, zoom);
         }
         let bubble = match self.session().and_then(|s| s.transcript.items.get(index)) {
-            Some(Item::User { text, .. }) => {
+            Some(Item::User { text, .. }) if !text.is_empty() => {
                 let text = text.clone();
                 self.bubble(index, &text, cx)
             }
@@ -987,7 +1028,11 @@ impl Chat {
         let stacked =
             matches!(item, Item::Tool(_)) && index > 0 && matches!(items[index - 1], Item::Tool(_));
         let body = match item {
-            Item::User { text, quotes, .. } => div()
+            Item::User {
+                text,
+                quotes,
+                images,
+            } => div()
                 .flex()
                 .justify_end()
                 .child(
@@ -1004,6 +1049,17 @@ impl Chat {
                         .text_color(palette.on_accent)
                         .text_size(px(13. * zoom))
                         .line_height(px(19.5 * zoom))
+                        .when(!images.is_empty(), |bubble| {
+                            bubble.child(
+                                div()
+                                    .text_color(palette.on_accent_muted)
+                                    .text_size(px(11. * zoom))
+                                    .child(match images.len() {
+                                        1 => "1 image".to_owned(),
+                                        n => format!("{n} images"),
+                                    }),
+                            )
+                        })
                         .when(!quotes.is_empty(), |bubble_div| {
                             bubble_div.child(div().mb(px(3. * zoom)).children(quotes.iter().map(
                                 |quote| {
@@ -1574,7 +1630,7 @@ impl Chat {
         let busy = self.busy();
         let session = self.session();
         let empty = self.composer.read(cx).text().trim().is_empty();
-        let can_send = !busy && !empty && session.is_some();
+        let can_send = self.composer_ready(empty);
         let state = if busy {
             SendState::Busy
         } else if can_send {
@@ -1590,8 +1646,7 @@ impl Chat {
         let model = session.and_then(|session| session.model.clone());
         let id = self.current.clone().unwrap_or_default();
         let placeholder = self.host.placeholder(&id, cx);
-        // Attachments sit in the footer, so attaching something neither
-        // resizes the transcript nor covers it.
+        // The host's selection chip sits in the footer.
         let chip = session
             .is_some()
             .then(|| self.host.attachments(&id, window, cx))
@@ -1609,6 +1664,10 @@ impl Chat {
                 .border_1()
                 .border_color(palette.line_strong)
                 .bg(palette.control)
+                .when_some(
+                    session.filter(|s| !s.images.is_empty()),
+                    |panel, session| panel.child(images::previews(&session.images, &palette, cx)),
+                )
                 .child(
                     div()
                         .relative()
@@ -1806,7 +1865,36 @@ impl Render for Chat {
             .child(self.header(&palette, cx))
             .child(log)
             .when(self.current.is_some(), |chat| {
-                chat.child(self.composer(window, cx))
+                // GPUI suppresses hover (including on_drop) after a keystroke.
+                // FileDrop::Entered generates a move without switching input
+                // modality, so dispatch that move as mouse input once.
+                chat.on_drag_move::<gpui::ExternalPaths>(|event, window, cx| {
+                    if window.last_input_was_keyboard() {
+                        let movement = event.event.clone();
+                        window.defer(cx, move |window, cx| {
+                            if cx.has_active_drag() {
+                                window.dispatch_event(gpui::PlatformInput::MouseMove(movement), cx);
+                            }
+                        });
+                    }
+                })
+                .drag_over::<gpui::ExternalPaths>(move |style, paths, _, _| {
+                    if images::files(paths).next().is_some() {
+                        style.bg(palette.accent.opacity(0.1))
+                    } else {
+                        style
+                    }
+                })
+                .on_drop(
+                    cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                        let mut files = images::files(paths).peekable();
+                        if files.peek().is_some() {
+                            this.add_images(files, cx);
+                            this.focus_handle(cx).focus(window, cx);
+                        }
+                    }),
+                )
+                .child(self.composer(window, cx))
             })
     }
 }

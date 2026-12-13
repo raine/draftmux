@@ -190,11 +190,10 @@ impl App {
                     self.session.loaded(epoch, &text);
                 }
                 // What `Chat::prompt` does with the prompt core hands over.
-                Effect::Prompt { text, saved } => match saved {
+                Effect::Prompt { content, saved } => match saved {
                     Ok(_) => {
                         let id = self.session.drafts().current_id().unwrap().to_owned();
-                        block_on(self.agent(&id).prompt(draftmux_agent::Content::text(text)))
-                            .unwrap();
+                        block_on(self.agent(&id).prompt(content)).unwrap();
                         self.session.prompt_accepted(&id);
                     }
                     Err(err) => self.refused.push(err),
@@ -211,7 +210,7 @@ impl App {
     }
 
     fn send(&mut self, message: &str) {
-        let outcome = self.session.send(message.into(), message);
+        let outcome = self.session.send(draftmux_agent::Content::text(message));
         self.apply(outcome);
     }
 

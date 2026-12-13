@@ -1118,9 +1118,9 @@ impl Chrome {
 
     fn chat_event(&mut self, event: &ChatEvent, cx: &mut Context<Self>) {
         match event {
-            ChatEvent::Send(text) => {
+            ChatEvent::Send(content) => {
                 debug_assert_eq!(self.session.text(), self.editor.read(cx).text());
-                let outcome = self.session.send(text.clone(), crate::chat::message(text));
+                let outcome = self.session.send(content.clone());
                 self.apply(outcome, None, cx);
             }
             ChatEvent::FirstDraft { id, text } => {
@@ -1611,9 +1611,9 @@ impl Chrome {
                     });
                     self.session.loaded(epoch, self.editor.read(cx).text());
                 }
-                Effect::Prompt { text, saved } => {
+                Effect::Prompt { content, saved } => {
                     self.chat
-                        .update(cx, |chat, cx| chat.prompt(text, saved, cx));
+                        .update(cx, |chat, cx| chat.prompt(content, saved, cx));
                 }
                 Effect::Offer(text) => {
                     self.chat.update(cx, |chat, cx| chat.offer(&text, cx));

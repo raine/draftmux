@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
+use draftmux_agent::{Content, content_text, quote};
 use draftmux_storage::{Conflict, Edit, Store};
 
 use crate::drafts::Drafts;
@@ -47,10 +48,10 @@ pub enum Effect {
     /// Ask the user which version to keep, and report the answer with
     /// [`Session::answer`].
     AskOutsideEdit(Question),
-    /// Send `text` to the agent. `saved` is the draft text the agent
+    /// Send `content` to the agent. `saved` is the draft text the agent
     /// starts from, or why it couldn't be saved first.
     Prompt {
-        text: String,
+        content: Vec<Content>,
         saved: Result<String, String>,
     },
     /// Leave `text` in the composer for the user to send.
@@ -312,22 +313,21 @@ impl Session {
         self.save_error = Some(format!("Couldn't save: {err:#}"));
     }
 
-    /// Sends `prompt`, whose user-written part is `message`, to the selected
+    /// Sends the full message, including images and quotes, to the selected
     /// draft's agent. The agent reads the draft from disk, so it is saved
     /// first, and the turn starts from the saved text only if that worked.
-    pub fn send(&mut self, prompt: String, message: &str) -> Outcome {
+    pub fn send(&mut self, content: Vec<Content>) -> Outcome {
         let saved = self
             .flush()
             .map(|()| self.text.clone())
             .map_err(|err| format!("{err:#}"));
         if let (Ok(before), Some(id)) = (&saved, self.drafts.current_id()) {
-            self.turns.started(id, before.clone(), message);
+            let text = content_text(&content);
+            self.turns
+                .started(id, before.clone(), quote::parse(&text).1);
         }
         Outcome {
-            effects: vec![Effect::Prompt {
-                text: prompt,
-                saved,
-            }],
+            effects: vec![Effect::Prompt { content, saved }],
             deadline: self.drafts.deadline(),
         }
     }
@@ -609,7 +609,7 @@ impl Session {
                 .map(|()| self.text.clone())
                 .map_err(|err| format!("{err:#}"));
             Effect::Prompt {
-                text: prompt,
+                content: Content::text(prompt),
                 saved,
             }
         } else {

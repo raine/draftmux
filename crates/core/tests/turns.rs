@@ -8,6 +8,37 @@ use draftmux_storage::{Edit, History};
 use support::Script;
 
 #[test]
+fn history_labels_an_image_prompt_with_only_the_users_words() {
+    use draftmux_agent::{
+        Content, Image,
+        quote::{self, Quote},
+    };
+    use draftmux_core::session::Effect;
+
+    let mut s = Script::new();
+    let id = s.draft("Hello");
+    s.select(&id);
+    let quote = Quote::new("Hello", 0..5).unwrap();
+    let content = vec![
+        Content::Text(quote::prompt("Match this image", &[quote])),
+        Content::Image(Image {
+            media_type: "image/png".into(),
+            data: "AA==".into(),
+        }),
+    ];
+    let outcome = s.session.send(content.clone());
+    assert_eq!(
+        outcome.effects,
+        [Effect::Prompt {
+            content,
+            saved: Ok("Hello".into())
+        }]
+    );
+    s.agent_writes(&id, "Hi").unwrap();
+    assert_eq!(s.history(&id).edits[0].prompt, "Match this image");
+}
+
+#[test]
 fn first_write_records_one_edit_and_later_writes_join_it() {
     let mut s = Script::new();
     let id = s.draft("Hello world\n");
