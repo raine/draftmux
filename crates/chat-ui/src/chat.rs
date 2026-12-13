@@ -171,6 +171,7 @@ struct Session {
     /// The composer text left unsent when another draft was selected.
     unsent: String,
     images: Vec<images::Attachment>,
+    thumbnails: HashMap<u64, Option<Arc<gpui::Image>>>,
     _events: Task<()>,
     /// The host's work for the agent ([`StartedAgent::tasks`]).
     _host_tasks: Vec<Task<()>>,
@@ -506,6 +507,7 @@ impl Chat {
                             activity_row: false,
                             unsent: String::new(),
                             images: Vec::new(),
+                            thumbnails: HashMap::new(),
                             _events: Task::ready(()),
                             _host_tasks: Vec::new(),
                         },
@@ -798,10 +800,14 @@ impl Chat {
             .update(cx, |editor, cx| editor.set_text("", cx));
         let mut content = self.host.attach(&id, &text, cx);
         content.retain(|part| !matches!(part, Content::Text(text) if text.is_empty()));
-        for item in self.sessions.get_mut(&id).unwrap().images.drain(..) {
-            let images::State::Ready { image, .. } = item.state else {
+        let session = self.sessions.get_mut(&id).unwrap();
+        for item in session.images.drain(..) {
+            let images::State::Ready { image, preview } = item.state else {
                 unreachable!()
             };
+            session
+                .thumbnails
+                .insert(images::key(&image), Some(preview));
             content.push(Content::Image(image));
         }
         cx.emit(ChatEvent::Send { id, content });
@@ -1010,6 +1016,7 @@ impl Chat {
         {
             return activity_row(session, &palette, zoom);
         }
+        let thumbnails = self.sent_images(index, zoom, cx);
         let bubble = match self.session().and_then(|s| s.transcript.items.get(index)) {
             Some(Item::User { text, .. }) if !text.is_empty() => {
                 let text = text.clone();
@@ -1050,7 +1057,7 @@ impl Chat {
                         .text_size(px(13. * zoom))
                         .line_height(px(19.5 * zoom))
                         .when(!images.is_empty(), |bubble| {
-                            bubble.child(
+                            bubble.children(thumbnails).child(
                                 div()
                                     .text_color(palette.on_accent_muted)
                                     .text_size(px(11. * zoom))
@@ -1697,6 +1704,26 @@ impl Chat {
                         .text_color(palette.faint)
                         .child(div().flex_1().min_w_0().overflow_hidden().children(model))
                         .children(chip)
+                        .when(session.is_some(), |footer| {
+                            footer.child(
+                                div()
+                                    .id("attach-images")
+                                    .size(px(26.))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(7.))
+                                    .hover(move |style| style.bg(palette.control_hover))
+                                    .tooltip(draftmux_ui::tooltip::text("Attach images"))
+                                    .text_size(px(18.))
+                                    .child("+")
+                                    .on_click(cx.listener(|chat, _, window, cx| {
+                                        chat.focus_handle(cx).focus(window, cx);
+                                        chat.pick_images(cx);
+                                    })),
+                            )
+                        })
                         .child(
                             div()
                                 .id("send")

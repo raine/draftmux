@@ -21,8 +21,9 @@ https://github.com/user-attachments/assets/c01af06e-e89b-432c-b077-e68d4e0b0148
   your pi, Claude Code or opencode session, so it already knows what you've
   been working on.
 - **An agent that edits with you.** Ask for changes in chat, to the whole draft
-  or only the passages you've selected. Paste a screenshot or drag image files
-  into chat to send them with your message. On pi and opencode, your skills
+  or only the passages you've selected. Paste a screenshot, drop image files
+  into chat or choose them with **+**. Sent images appear as thumbnails in
+  your message. On pi and opencode, your skills
   come along.
 - **A preview of the destination.** See the draft as it will look on GitHub, in
   Slack, as rich text or as plain text while you write.

@@ -1,4 +1,5 @@
 //! Image files and clipboard screenshots enter the same per-session queue.
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -74,6 +75,29 @@ pub(super) enum State {
 }
 
 impl Chat {
+    pub(super) fn pick_images(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        let result = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach images".into()),
+        });
+        cx.spawn(async move |chat, cx| {
+            if let Ok(Ok(Some(paths))) = result.await {
+                chat.update(cx, |chat, cx| {
+                    if chat.current.as_ref() == Some(&id) {
+                        chat.add_images(picked(paths), cx);
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn add_images(
         &mut self,
         sources: impl IntoIterator<Item = Source>,
@@ -110,6 +134,81 @@ impl Chat {
             });
             cx.notify();
         }
+    }
+}
+
+fn picked(paths: Vec<PathBuf>) -> impl Iterator<Item = Source> {
+    paths
+        .into_iter()
+        .filter(|path| image_file(path))
+        .map(Source::File)
+}
+
+pub(super) fn key(image: &Image) -> u64 {
+    let mut hash = DefaultHasher::new();
+    image.data.hash(&mut hash);
+    hash.finish()
+}
+
+fn thumbnail(decoded: &image::DynamicImage) -> Result<Arc<gpui::Image>, &'static str> {
+    Ok(Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        png(decoded.thumbnail(112, 112))?,
+    )))
+}
+
+fn restored(data: &str) -> Option<Arc<gpui::Image>> {
+    let bytes = STANDARD.decode(data).ok()?;
+    thumbnail(&image::load_from_memory(&bytes).ok()?).ok()
+}
+
+impl Chat {
+    pub(super) fn sent_images(
+        &mut self,
+        index: usize,
+        zoom: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let id = self.current.as_ref()?;
+        let session = self.sessions.get_mut(id)?;
+        let super::Item::User { images, .. } = session.transcript.items.get(index)? else {
+            return None;
+        };
+        if images.is_empty() {
+            return None;
+        }
+        let mut row = div().flex().flex_wrap().gap_1();
+        for image in images {
+            let key = key(image);
+            let preview = session.thumbnails.entry(key).or_insert_with(|| {
+                // Restored history has no composer preview. Decode only visible rows.
+                let id = id.clone();
+                let data = image.data.clone();
+                cx.spawn(async move |chat, cx| {
+                    let preview = cx
+                        .background_executor()
+                        .spawn(async move { restored(&data) })
+                        .await;
+                    chat.update(cx, |chat, cx| {
+                        if let Some(session) = chat.sessions.get_mut(&id) {
+                            session.thumbnails.insert(key, preview);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+                None
+            });
+            row = row.child(match preview {
+                Some(image) => img(image.clone())
+                    .size(px(72. * zoom))
+                    .object_fit(gpui::ObjectFit::Contain)
+                    .into_any_element(),
+                None => div().child("Image").into_any_element(),
+            });
+        }
+        Some(row)
     }
 }
 
@@ -174,10 +273,7 @@ fn prepare(source: Source) -> Result<State, &'static str> {
     let format = image::guess_format(&bytes).map_err(|_| "Unsupported image")?;
     let decoded =
         image::load_from_memory_with_format(&bytes, format).map_err(|_| "Can't decode image")?;
-    let preview = Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Png,
-        png(decoded.thumbnail(112, 112))?,
-    ));
+    let preview = thumbnail(&decoded)?;
     // macOS screenshots can be TIFF. Send a lossless PNG for formats
     // outside the agents' common set, retaining the original resolution.
     let (format, bytes) = match format {
@@ -205,6 +301,26 @@ fn png(image: image::DynamicImage) -> Result<Vec<u8>, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picker_filters_non_images_and_preserves_order() {
+        let paths = ["a.JPG", "notes.md", "b.png"].map(PathBuf::from);
+        let files = picked(paths.to_vec()).collect::<Vec<_>>();
+        assert!(
+            matches!(&files[..], [Source::File(a), Source::File(b)] if a == &paths[0] && b == &paths[2])
+        );
+        assert!(picked(vec![]).next().is_none());
+    }
+
+    #[test]
+    fn restored_thumbnails_handle_invalid_history() {
+        assert!(restored("!").is_none());
+        assert!(restored(&STANDARD.encode(b"invalid")).is_none());
+        let bytes = png(image::DynamicImage::new_rgba8(224, 112)).unwrap();
+        let preview = restored(&STANDARD.encode(bytes)).unwrap();
+        let decoded = image::load_from_memory(&preview.bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (112, 56));
+    }
 
     #[test]
     fn tiff_screenshot_becomes_a_full_size_png() {
