@@ -151,10 +151,9 @@ pub type TaskClick = Rc<dyn Fn(&[usize], &mut Window, &mut App)>;
 
 /// How a redline's changes are drawn and what the pointer does to them:
 /// insertions on a green tint, deletions struck through on a red one. Kept
-/// changes lose the tint, insertions underlined and deletions faded; the
-/// selected change is outlined, and the hovered one more faintly. Where
-/// a change has no text on this side, a bar ([`POINT`]) marks its place
-/// while it is selected or hovered.
+/// changes have a lighter tint. The selected change is outlined, and the
+/// hovered one more faintly. Where a change has no text on this side, a
+/// bar ([`POINT`]) marks its place while it is selected or hovered.
 pub struct Redline {
     /// Where the document's changes are.
     pub marks: Rc<Marks>,
@@ -246,16 +245,13 @@ impl Redline {
         let point = mark.point;
         let colors = self.colors;
         let kept = self.kept.get(mark.hunk).copied().unwrap_or(false);
+        let opacity = if kept { 0.6 } else { 1. };
         let (color, background) = if mark.deleted {
             (colors.removed, colors.removed_background)
         } else {
             (colors.added, colors.added_background)
         };
-        segment.color = Some(if mark.deleted && kept {
-            color.opacity(0.6)
-        } else {
-            color
-        });
+        segment.color = Some(color);
         segment.strike |= mark.deleted && !point;
         let ring = if self.selected == Some(mark.hunk) {
             Some(colors.selected)
@@ -264,15 +260,14 @@ impl Redline {
         };
         segment.mark = Some(SegmentMark {
             hunk: mark.hunk,
-            background: (!kept && !point).then_some(background),
+            background: (!point).then_some(background.opacity(opacity)),
             ring,
-            underline: (kept && !mark.deleted).then(|| color.opacity(0.45)),
             bar: (point && ring.is_some()).then(|| {
                 let bar = match mark.deleted {
                     true => colors.removed_point,
                     false => colors.added_point,
                 };
-                bar.opacity(if kept { 0.6 } else { 1. })
+                bar.opacity(opacity)
             }),
         });
     }

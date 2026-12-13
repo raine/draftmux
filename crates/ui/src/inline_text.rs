@@ -60,8 +60,6 @@ pub struct SegmentMark {
     pub background: Option<Hsla>,
     /// An outline just outside the background's edge.
     pub ring: Option<Hsla>,
-    /// An underline in this color.
-    pub underline: Option<Hsla>,
     /// A bar in this color in place of the text, for where text was
     /// removed.
     pub bar: Option<Hsla>,
@@ -879,18 +877,11 @@ fn shape(
                 font: font.clone(),
                 color: segment.color.unwrap_or(style.color),
                 background_color: None,
-                underline: match segment.mark.as_ref().and_then(|mark| mark.underline) {
-                    Some(color) => Some(UnderlineStyle {
-                        thickness: px(1.),
-                        color: Some(color),
-                        wavy: false,
-                    }),
-                    None => segment.underline.then_some(UnderlineStyle {
-                        thickness: px(1.),
-                        color: None,
-                        wavy: false,
-                    }),
-                },
+                underline: segment.underline.then_some(UnderlineStyle {
+                    thickness: px(1.),
+                    color: None,
+                    wavy: false,
+                }),
                 strikethrough: segment.strike.then_some(StrikethroughStyle {
                     thickness: px(1.),
                     color: None,

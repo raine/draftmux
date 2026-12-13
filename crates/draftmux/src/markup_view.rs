@@ -256,8 +256,7 @@ mod tests {
         style
     }
 
-    /// Whether `segment` is a point: marked, with no tint, while nothing is
-    /// kept.
+    /// Only point marks have no tint.
     fn is_point(segment: &Segment) -> bool {
         segment
             .mark
@@ -403,6 +402,47 @@ mod tests {
                     assert_eq!(mark.ring.is_some(), mark.hunk == selected);
                     assert_eq!(mark.bar.is_some(), mark.hunk == selected);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn kept_changes_lighten_only_the_tint() {
+        use draftmux_ui::theme::Palette;
+
+        let mut style = redline_style(Target::Github, Rc::default(), 2);
+        let redline = Rc::get_mut(style.redline.as_mut().unwrap()).unwrap();
+        redline.kept[0] = true;
+        redline.hovered = Some(0);
+        for palette in [Palette::light(), Palette::dark()] {
+            redline.colors = super::RedlineColors::new(&palette);
+            for (deleted, color, background) in [
+                (false, palette.diff_added, palette.added_bg),
+                (true, palette.diff_removed, palette.removed_bg),
+            ] {
+                let draw = |hunk, underline| {
+                    let mut segment = Segment {
+                        underline,
+                        ..Segment::default()
+                    };
+                    redline.style(
+                        &mut segment,
+                        super::Mark {
+                            hunk,
+                            deleted,
+                            point: false,
+                        },
+                    );
+                    assert_eq!(segment.color, Some(color));
+                    assert_eq!(segment.strike, deleted);
+                    assert_eq!(segment.underline, underline);
+                    segment.mark.unwrap()
+                };
+                let kept = draw(0, false);
+                assert_eq!(kept.ring, Some(palette.accent.opacity(0.5)));
+                assert_eq!(kept.background, Some(background.opacity(0.6)));
+                assert_eq!(draw(0, true).background, kept.background);
+                assert_eq!(draw(1, false).background, Some(background));
             }
         }
     }
