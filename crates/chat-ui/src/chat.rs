@@ -9,7 +9,7 @@
 //! a prompt and passes it on with [`Chat::prompt`], and follows the files
 //! the agent changes.
 
-mod images;
+pub(crate) mod images;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -1892,36 +1892,24 @@ impl Render for Chat {
             .child(self.header(&palette, cx))
             .child(log)
             .when(self.current.is_some(), |chat| {
-                // GPUI suppresses hover (including on_drop) after a keystroke.
-                // FileDrop::Entered generates a move without switching input
-                // modality, so dispatch that move as mouse input once.
-                chat.on_drag_move::<gpui::ExternalPaths>(|event, window, cx| {
-                    if window.last_input_was_keyboard() {
-                        let movement = event.event.clone();
-                        window.defer(cx, move |window, cx| {
-                            if cx.has_active_drag() {
-                                window.dispatch_event(gpui::PlatformInput::MouseMove(movement), cx);
-                            }
-                        });
-                    }
-                })
-                .drag_over::<gpui::ExternalPaths>(move |style, paths, _, _| {
-                    if images::files(paths).next().is_some() {
-                        style.bg(palette.accent.opacity(0.1))
-                    } else {
-                        style
-                    }
-                })
-                .on_drop(
-                    cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
-                        let mut files = images::files(paths).peekable();
-                        if files.peek().is_some() {
-                            this.add_images(files, cx);
-                            this.focus_handle(cx).focus(window, cx);
+                chat.on_drag_move::<gpui::ExternalPaths>(images::drag_move)
+                    .drag_over::<gpui::ExternalPaths>(move |style, paths, _, _| {
+                        if images::files(paths).next().is_some() {
+                            style.bg(palette.accent.opacity(0.1))
+                        } else {
+                            style
                         }
-                    }),
-                )
-                .child(self.composer(window, cx))
+                    })
+                    .on_drop(
+                        cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                            let mut files = images::files(paths).peekable();
+                            if files.peek().is_some() {
+                                this.add_images(files, cx);
+                                this.focus_handle(cx).focus(window, cx);
+                            }
+                        }),
+                    )
+                    .child(self.composer(window, cx))
             })
     }
 }

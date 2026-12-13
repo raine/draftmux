@@ -12,7 +12,7 @@ use image::ImageFormat;
 
 use super::Chat;
 
-pub(super) enum Source {
+pub enum Source {
     Bytes(Vec<u8>),
     File(PathBuf),
 }
@@ -29,7 +29,7 @@ fn image_file(path: &Path) -> bool {
     )
 }
 
-pub(super) fn files(paths: &ExternalPaths) -> impl Iterator<Item = Source> + '_ {
+pub fn files(paths: &ExternalPaths) -> impl Iterator<Item = Source> + '_ {
     paths
         .paths()
         .iter()
@@ -38,7 +38,7 @@ pub(super) fn files(paths: &ExternalPaths) -> impl Iterator<Item = Source> + '_ 
         .map(Source::File)
 }
 
-pub(super) fn pasted(item: ClipboardItem) -> Result<Vec<Source>, ClipboardItem> {
+pub fn pasted(item: ClipboardItem) -> Result<Vec<Source>, ClipboardItem> {
     // Finder also puts the file names on the clipboard as text.
     if !item.entries().iter().any(|entry| match entry {
         ClipboardEntry::Image(_) => true,
@@ -265,15 +265,53 @@ pub(super) fn previews(
         }))
 }
 
-fn prepare(source: Source) -> Result<State, &'static str> {
+/// GPUI suppresses hover (including drops) after a keystroke. A file
+/// entering generates a move without switching input modality.
+pub fn drag_move(
+    event: &gpui::DragMoveEvent<ExternalPaths>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    if window.last_input_was_keyboard() {
+        let movement = event.event.clone();
+        window.defer(cx, move |window, cx| {
+            if cx.has_active_drag() {
+                window.dispatch_event(gpui::PlatformInput::MouseMove(movement), cx);
+            }
+        });
+    }
+}
+
+impl Source {
+    /// Full-size bytes and a portable extension derived from the contents.
+    pub fn file_bytes(self) -> Result<(Vec<u8>, &'static str), &'static str> {
+        let (format, bytes, _) = decode(self, false)?;
+        let ext = match format {
+            ImageFormat::Jpeg => "jpg",
+            ImageFormat::WebP => "webp",
+            ImageFormat::Gif => "gif",
+            _ => "png",
+        };
+        Ok((bytes, ext))
+    }
+}
+
+type Decoded = (ImageFormat, Vec<u8>, Option<Arc<gpui::Image>>);
+
+fn decode(source: Source, preview: bool) -> Result<Decoded, &'static str> {
     let bytes = match source {
         Source::Bytes(bytes) => bytes,
-        Source::File(path) => std::fs::read(path).map_err(|_| "Can't read image")?,
+        Source::File(path) => {
+            if !path.is_file() {
+                return Err("Not an image file");
+            }
+            std::fs::read(path).map_err(|_| "Can't read image")?
+        }
     };
     let format = image::guess_format(&bytes).map_err(|_| "Unsupported image")?;
     let decoded =
         image::load_from_memory_with_format(&bytes, format).map_err(|_| "Can't decode image")?;
-    let preview = thumbnail(&decoded)?;
+    let preview = preview.then(|| thumbnail(&decoded)).transpose()?;
     // macOS screenshots can be TIFF. Send a lossless PNG for formats
     // outside the agents' common set, retaining the original resolution.
     let (format, bytes) = match format {
@@ -282,6 +320,12 @@ fn prepare(source: Source) -> Result<State, &'static str> {
         }
         _ => (ImageFormat::Png, png(decoded)?),
     };
+    Ok((format, bytes, preview))
+}
+
+fn prepare(source: Source) -> Result<State, &'static str> {
+    let (format, bytes, preview) = decode(source, true)?;
+    let preview = preview.expect("requested a thumbnail");
     let image = Image {
         media_type: format.to_mime_type().into(),
         data: STANDARD.encode(bytes),

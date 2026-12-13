@@ -6,6 +6,7 @@
 //! sidebar column paints a translucent tint, opaque with Reduce Transparency,
 //! and the content panes are opaque.
 
+mod draft_images;
 mod find;
 mod preview;
 mod preview_work;
@@ -282,6 +283,9 @@ impl Render for Chrome {
                     row.child(
                         slot(editor_open * editor_grow, false).child(
                             pane(palette.pane, &palette)
+                                .when(self.image_dir().is_some(), |pane| {
+                                    draft_images::drop_target(pane, cx)
+                                })
                                 .when_some(editor_width, |pane, width| pane.w(width).flex_none())
                                 .when(editor_width.is_none(), |pane| pane.flex_1())
                                 .relative()
@@ -480,6 +484,7 @@ impl Chrome {
             theme::set_zoom(zoom, cx);
         }
         let editor = theme::editor(Palette::editor_style, cx);
+        draft_images::install(&editor, cx);
         let formatter = cx.new(|cx| Formatter::new(editor.clone(), cx));
         let chat = cx.new(|cx| DraftChat::new(editor.clone(), cx));
         let preview_scroll = ScrollHandle::new();
@@ -1321,9 +1326,12 @@ impl Chrome {
     fn set_preview(&mut self, preview: Option<Document>, cx: &mut Context<Self>) {
         let current = self.session.drafts().current();
         let target = current.map(|draft| draft.meta.target);
-        let image_base = current
-            .and_then(|draft| draft.meta.file.as_ref())
-            .and_then(|file| ImageBase::for_file(&file.path));
+        let image_base = current.map(|draft| {
+            ImageBase::for_draft(
+                &draft.dir,
+                draft.meta.file.as_ref().map(|file| file.path.as_path()),
+            )
+        });
         let file_hint = target == Some(Target::Github)
             && self
                 .session

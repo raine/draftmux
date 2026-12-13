@@ -27,7 +27,8 @@ pub fn init(cx: &mut App) {
 /// to show.
 pub fn copy(target: Target, text: &str, cx: &mut App) -> &'static str {
     let body = copy_body(text);
-    match target {
+    let local = local_images(target, body);
+    let confirmation = match target {
         Target::Github => {
             cx.write_to_clipboard(ClipboardItem::new_string(body.to_owned()));
             "Copied markdown for GitHub"
@@ -40,6 +41,8 @@ pub fn copy(target: Target, text: &str, cx: &mut App) -> &'static str {
         Target::Rich => {
             if write_rich_text(body, cx) {
                 "Copied as rich text"
+            } else if local {
+                return "Rich copy unavailable. Copied plain text with local image links.";
             } else {
                 "Rich copy unavailable; copied plain text"
             }
@@ -55,7 +58,27 @@ pub fn copy(target: Target, text: &str, cx: &mut App) -> &'static str {
                 "Rich copy unavailable; copied plain text for Slack"
             }
         }
+    };
+    if local {
+        "Copied with local image links. Upload the images before sharing."
+    } else {
+        confirmation
     }
+}
+
+fn local_images(target: Target, body: &str) -> bool {
+    draftmux_core::drafts::image_sources(target, body)
+        .iter()
+        .any(|src| {
+            !src.is_empty()
+                && !src.starts_with("//")
+                && !src.starts_with('#')
+                && !src.split_once(':').is_some_and(|(scheme, _)| {
+                    scheme.len() > 1
+                        && !scheme.contains('/')
+                        && !scheme.eq_ignore_ascii_case("file")
+                })
+        })
 }
 
 /// Body shared by every clipboard format. Malformed frontmatter stays intact.
@@ -205,6 +228,33 @@ pub fn button(
 #[cfg(test)]
 mod tests {
     use super::{copy_body, web_custom_data};
+
+    #[gpui::test]
+    fn copying_local_pictures_keeps_the_markdown_and_warns(cx: &mut gpui::TestAppContext) {
+        use draftmux_storage::Target;
+        cx.update(|cx| {
+            let body = "![shot](images/shot.png)";
+            let text = format!("---\ntitle: PR\n---\n{body}");
+            for (target, expected) in [(Target::Github, body), (Target::GithubFile, text.as_str())]
+            {
+                assert!(super::copy(target, &text, cx).contains("local image"));
+                assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), expected);
+            }
+            for src in [
+                "https://example.org/a.png",
+                "HTTP://example.org/b",
+                "//cdn.example.com/c",
+            ] {
+                assert!(
+                    !super::copy(Target::Github, &format!("![]({src})"), cx)
+                        .contains("local image")
+                );
+            }
+            assert!(!super::local_images(Target::Github, "`![](shot.png)`"));
+            assert!(!super::local_images(Target::Plain, body));
+            assert!(super::local_images(Target::Rich, body));
+        });
+    }
 
     #[test]
     fn copy_excludes_fields_and_preserves_body() {

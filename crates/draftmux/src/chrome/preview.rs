@@ -24,7 +24,7 @@ pub(super) struct Preview {
     pub copied_field: Option<String>,
     pub copied_task: gpui::Task<()>,
     pub target: Option<Target>,
-    /// Where the relative image paths of the draft's linked file lead.
+    /// Where managed images and the linked file's relative paths lead.
     pub image_base: Option<ImageBase>,
     pub selection: Entity<TextSelection>,
     /// The selection while a redline shows: its text isn't the draft's, so

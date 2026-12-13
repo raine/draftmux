@@ -13,6 +13,11 @@ pub mod edit_changes;
 mod host;
 pub mod model_picker;
 
+/// Clipboard and dropped image input shared with the draft editor.
+pub mod image_input {
+    pub use crate::chat::images::{Source, drag_move, files, pasted};
+}
+
 pub use chat::{
     COMPOSER_RADIUS, Chat, ChatEvent, CompactSession, Send, Stop, close_button, init, quote_label,
 };

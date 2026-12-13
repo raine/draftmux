@@ -22,6 +22,25 @@ const TITLE_MAX_CHARS: usize = 80;
 /// Markdown.
 const MRKDWN_BACKUP: &str = "draft.mrkdwn.md";
 
+pub fn supports_images(target: Target) -> bool {
+    matches!(target, Target::Github | Target::GithubFile | Target::Rich)
+}
+
+/// Only destinations in the draft body participate in copy and handoff.
+pub fn image_sources(target: Target, body: &str) -> Vec<String> {
+    if supports_images(target) {
+        markup::github::image_sources(body)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Copies only referenced pictures when saving, for both the app and CLI.
+pub fn save_linked(store: &Store, draft: &Draft, text: &str, overwrite: bool) -> Result<FileSave> {
+    let sources = image_sources(draft.meta.target, markup::frontmatter::parse(text).body);
+    store.save_with_images(&draft.id, text, overwrite, &sources)
+}
+
 /// Rewrites `draft`, if it is a Slack draft written in mrkdwn, as Markdown
 /// on disk, keeping the original in [`MRKDWN_BACKUP`], and returns the new
 /// text. `None` when the draft is Markdown already.
@@ -279,7 +298,7 @@ impl Drafts {
             return Ok(None);
         };
         let id = current.draft.id.clone();
-        let saved = self.store.save_to_file(&id, text, overwrite)?;
+        let saved = save_linked(&self.store, &current.draft, text, overwrite)?;
         if let FileSave::Saved(meta) = &saved {
             let title = display_title(&meta.title, || text.to_owned());
             self.update_row(&id, meta.as_ref().clone(), title)?;

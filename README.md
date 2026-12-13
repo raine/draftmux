@@ -162,6 +162,25 @@ can move to another agent: click the agent name above the chat and pick pi,
 Claude Code, Antigravity or OpenCode, whichever Draftmux can run. The new agent
 starts a new conversation, and the draft's text stays as it is.
 
+## Pictures in drafts
+
+Paste a screenshot or drop image files into the editor for GitHub comments,
+GitHub files or Rich Text. Draftmux inserts Markdown at the cursor or replaces
+the selection. Edit the word `Image` inside the brackets to describe the picture.
+Undo removes the insertion. The files stay in the draft's `images/` directory
+through edits and archiving so earlier versions still work.
+
+Saving a linked file copies referenced pictures into `images/` beside it.
+Draftmux refuses to replace conflicting files. Deleting a draft removes its
+private copies and leaves exported images alone.
+
+Copy keeps local references. The recipient needs the files or hosted links.
+`draftmux show --json` includes an `attachments` array of absolute paths for
+intact draft images still referenced in the body, once per file. A missing
+or changed image is omitted. When authorized, the original agent can use
+`gh --attach` to publish them with an issue or PR. Draftmux never uploads them
+automatically.
+
 ## How it works with pi
 
 - Each draft gets its own pi session, forked from your pi session or converted

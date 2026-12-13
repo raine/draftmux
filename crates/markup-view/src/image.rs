@@ -15,17 +15,48 @@ use markup::{Dimension, Image, VAlign};
 /// Where a file's relative image paths lead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageBase {
+    draft: Option<PathBuf>,
+    file: Option<FileBase>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileBase {
     /// The file's directory, which paths are relative to.
-    pub dir: PathBuf,
+    dir: PathBuf,
     /// The repository's top directory, which paths starting with `/` are
     /// relative to.
-    pub root: PathBuf,
+    root: PathBuf,
 }
 
 impl ImageBase {
     /// The base of `file`'s images, in the repository that holds it, or
     /// its directory outside one.
     pub fn for_file(file: &Path) -> Option<Self> {
+        Some(Self {
+            draft: None,
+            file: Some(FileBase::new(file)?),
+        })
+    }
+
+    /// Only managed images resolve against draft storage. Existing Markdown
+    /// links still use the linked file's directory.
+    pub fn for_draft(dir: &Path, file: Option<&Path>) -> Self {
+        Self {
+            draft: Some(dir.to_owned()),
+            file: file.and_then(FileBase::new),
+        }
+    }
+
+    fn resolve(&self, src: &str) -> Option<PathBuf> {
+        self.draft
+            .as_deref()
+            .and_then(|dir| draftmux_storage::images::path(dir, src))
+            .or_else(|| self.file.as_ref()?.resolve(src))
+    }
+}
+
+impl FileBase {
+    fn new(file: &Path) -> Option<Self> {
         let dir = file.parent()?.to_path_buf();
         let root = dir
             .ancestors()
@@ -289,7 +320,7 @@ mod tests {
 
     #[test]
     fn resolves_relative_paths_in_the_repository() {
-        let base = ImageBase {
+        let base = FileBase {
             dir: PathBuf::from("/repo/docs"),
             root: PathBuf::from("/repo"),
         };
@@ -308,11 +339,26 @@ mod tests {
     }
 
     #[test]
+    fn managed_images_preview_before_export_without_exposing_the_draft_directory() {
+        let draft = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let dir = draft.path();
+        let src = draftmux_storage::images::store(dir, b"photo", "png").unwrap();
+        let managed = ImageBase::for_draft(dir, None);
+        assert_eq!(managed.resolve(&src), Some(dir.join(&src)));
+        assert_eq!(managed.resolve("meta.json"), None);
+        assert_eq!(managed.resolve("../other/images/x.png"), None);
+        let linked = ImageBase::for_draft(dir, Some(&repo.path().join("README.md")));
+        assert_eq!(linked.resolve(&src), Some(dir.join(&src)));
+        assert_eq!(
+            linked.resolve("images/logo.png"),
+            Some(repo.path().join("images/logo.png"))
+        );
+    }
+
+    #[test]
     fn loads_web_images_and_files_only() {
-        let base = ImageBase {
-            dir: PathBuf::from("/repo"),
-            root: PathBuf::from("/repo"),
-        };
+        let base = ImageBase::for_file(Path::new("/repo/readme.md")).unwrap();
         assert!(matches!(
             resource("https://img.shields.io/x.svg", Some(&base)),
             Some(Resource::Uri(_))

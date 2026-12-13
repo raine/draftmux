@@ -256,6 +256,49 @@ fn a_load_for_an_earlier_selection_is_ignored() {
 }
 
 #[test]
+fn managed_images_survive_archive_and_export_only_on_save() {
+    use draftmux_storage::{LinkedFile, images};
+    let repo = tempfile::tempdir().unwrap();
+    let path = repo.path().join("README.md");
+    std::fs::write(&path, "old").unwrap();
+    let mut s = Script::new();
+    let id = s.draft("old");
+    s.store
+        .update_meta(&id, |meta| meta.file = Some(LinkedFile::new(&path, b"old")))
+        .unwrap();
+    let dir = s.store.load(&id).unwrap().dir;
+    let src = images::store(&dir, b"picture", "png").unwrap();
+    let unused = images::store(&dir, b"unused", "png").unwrap();
+    assert_eq!(images::store(&dir, b"picture", "png").unwrap(), src);
+    let body = format!("![a]({src}) ![b]({src})\n\n```\n![]({unused})\n```");
+    s.store.save_text(&id, &body).unwrap();
+    s.store.archive(&id).unwrap();
+    let reopened = s.store.load(&id).unwrap();
+    assert_eq!(s.store.read_text(&id).unwrap(), body);
+    assert_eq!(std::fs::read(reopened.dir.join(&src)).unwrap(), b"picture");
+    assert!(!repo.path().join("images").exists());
+    s.store.unarchive(&id).unwrap();
+    s.session.drafts_mut().refresh();
+    s.select(&id);
+    s.session.drafts_mut().save_to_file(&body, false).unwrap();
+    let exported = repo.path().join(&src);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+    assert_eq!(std::fs::read(&exported).unwrap(), b"picture");
+    assert!(!repo.path().join(&unused).exists());
+    std::fs::write(&exported, "user file").unwrap();
+    assert!(
+        s.session
+            .drafts_mut()
+            .save_to_file(&format!("{body} edit"), true)
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+    s.store.delete(&id).unwrap();
+    assert!(!dir.exists());
+    assert_eq!(std::fs::read(exported).unwrap(), b"user file");
+}
+
+#[test]
 fn saving_to_the_linked_file_saves_the_pending_edit_first() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("README.md");

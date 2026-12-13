@@ -526,6 +526,11 @@ impl Editor {
         self.caret_on = true;
     }
 
+    /// Changes on edits and when another document is loaded.
+    pub fn revision(&self) -> u64 {
+        self.buffer.revision()
+    }
+
     pub fn text(&self) -> &str {
         self.buffer.text()
     }

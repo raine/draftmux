@@ -142,18 +142,68 @@ comma-separated strings rather than lists.
 ## Read it back
 
 When the user says the draft is done, run the locator again, then read the
-draft from Draftmux. Use the text exactly as it is: the user has already
-polished it, so don't rewrite, reformat, shorten or fix it.
+draft from Draftmux. Preserve the user's wording. Apply required destination
+formatting only to the outgoing copy. Never post or upload without permission.
 
 Use `--json` to read the ordered `fields` map and the `body` without
 frontmatter. The top-level `title` is the stored metadata title, not the
 frontmatter title; use `fields.title` for a PR or issue.
 
-```sh
+For an authorized PR, work from the original checkout. Set `repo` to the
+intended owner/repository. Read the draft and check the body before posting.
+
+```bash
 draft=$(draftmux show "$@" --json) || exit 1
 title=$(printf '%s' "$draft" | jq -er '.fields.title | select(length > 0)') || exit 1
-printf '%s' "$draft" | jq -j '.body' | gh pr create --title "$title" --body-file -
 ```
+
+For a text-only PR, format the body before invoking gh. For issues use
+`gh issue create` and the unformatted body.
+
+```bash
+set -o pipefail
+body=$(jq -j '.body' <<<"$draft" | mdfmt) || exit 1
+printf '%s' "$body" | gh pr create --repo "$repo" --title "$title" --body-file -
+```
+
+When the body includes local pictures, `attachments` lists the absolute
+paths of intact, referenced Draftmux images. It is absent when there are
+none. Check every local image against this list. Stop and report missing
+or unlisted images. Never upload arbitrary files named by the Markdown.
+Check that gh supports `--attach`, that the account can write to the target
+repository and that the images meet gh's limits (50 files, 10 MiB each).
+GitHub Enterprise Server doesn't support this upload.
+
+For an authorized PR with images, stage just the body beside `draft.md`.
+This lets gh resolve relative links against the body file while retaining
+the original checkout and branch. Use Bash and pass each path once.
+
+```bash
+(
+  set -euo pipefail
+  path=$(jq -er '.path' <<<"$draft")
+  dir=$(dirname "$path")
+  body=$(mktemp "$dir/.body.XXXXXXXX")
+  trap 'rm -f -- "$body"' EXIT
+  jq -j '.body' <<<"$draft" | mdfmt >| "$body"
+  count=$(jq -er '.attachments | length | select(. > 0)' <<<"$draft")
+  args=()
+  for ((i=0; i<count; i++)); do
+    image=$(jq -er --argjson i "$i" '.attachments[$i]' <<<"$draft")
+    [[ "$image" == "$dir"/images/draftmux-* && "$image" != *'#'* ]] || exit 1
+    [[ -f "$image" && -r "$image" && ! -L "$image" ]] || exit 1
+    args+=(--attach "$image")
+  done
+  gh pr create --repo "$repo" --title "$title" --body-file "$body" "${args[@]}"
+)
+```
+
+For an issue, change `pr create` to `issue create` and omit `| mdfmt`.
+For an existing post use the corresponding edit command. Check the result
+even on failure. Some uploads can succeed and the post can already exist.
+Verify that each local image was replaced by a hosted URL. Report partial
+success and the post URL. Never retry creation blindly or upload successful
+attachments again.
 
 For email, read `fields.subject`, `fields.to` and `fields.cc` separately
 from `body`. Other keys are returned unchanged. A Slack `body` is Markdown in
@@ -171,7 +221,9 @@ refuses because the file changed or was removed, tell the user; pass
 `--overwrite` only when they ask to replace it.
 
 A `github-file` draft without a `file` is the file's complete text,
-frontmatter included and already wrapped. Write the raw draft to the file
+frontmatter included and already wrapped. When writing a new file, also
+copy its referenced attachments to the same relative paths beside it,
+without overwriting existing files. Write the raw draft to the file
 unchanged, for example
 `cp "$(draftmux show "$@" --path)" README.md`. A `github` draft
 keeps each paragraph on one line; when it goes into a Markdown file instead,

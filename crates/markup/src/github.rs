@@ -24,6 +24,22 @@ pub fn parse(markdown: &str) -> Document {
     Walk::new(markdown, false, false).document().0
 }
 
+/// Markdown image destinations in document order, including reference-style
+/// images. Code blocks, inline code and ordinary links have no image nodes.
+pub fn image_sources(markdown: &str) -> Vec<String> {
+    if !markdown.contains("![") {
+        return Vec::new();
+    }
+    let arena = Arena::new();
+    let root = parse_document(&arena, markdown, &options());
+    root.descendants()
+        .filter_map(|node| match &node.data().value {
+            NodeValue::Image(image) => Some(image.url.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// [`parse`], with where each block and run of text came from in
 /// `markdown`.
 pub fn parse_mapped(markdown: &str) -> (Document, SourceMap) {

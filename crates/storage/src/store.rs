@@ -307,6 +307,19 @@ impl Store {
     /// file in place, so its permissions, and the file behind a symlink, are
     /// kept.
     pub fn save_to_file(&self, id: &str, text: &str, overwrite: bool) -> Result<FileSave> {
+        self.save_with_images(id, text, overwrite, &[])
+    }
+
+    /// Like [`Self::save_to_file`], copying the managed Markdown images
+    /// beside the linked file before writing references to them.
+    pub fn save_with_images(
+        &self,
+        id: &str,
+        text: &str,
+        overwrite: bool,
+        sources: &[String],
+    ) -> Result<FileSave> {
+        let dir = self.draft_dir(id)?;
         let (meta, refused) = self.try_update_meta(id, |meta| {
             let file = meta
                 .file
@@ -319,6 +332,7 @@ impl Store {
                     OnDisk::Missing => return Ok(Some(FileSave::Missing)),
                 }
             }
+            crate::images::export(&dir, &file.path, sources)?;
             std::fs::write(&file.path, text)
                 .with_context(|| format!("writing {}", file.path.display()))?;
             file.sha256 = sha256(text.as_bytes());

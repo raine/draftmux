@@ -12,6 +12,7 @@ mod atomic;
 mod autosave;
 mod config;
 mod history;
+pub mod images;
 mod linked;
 mod meta;
 mod store;

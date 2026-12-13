@@ -65,7 +65,7 @@ fn run(args: &Args, store: &Store, out: &mut impl Write, err: &mut impl Write) -
     };
     let path = file.path.display();
     let text = store.read_text(&draft.id)?;
-    match store.save_to_file(&draft.id, &text, args.overwrite)? {
+    match crate::drafts::save_linked(store, &draft, &text, args.overwrite)? {
         FileSave::Saved(_) => writeln!(out, "{path}")?,
         FileSave::Changed => bail!(
             "{path} was changed since draft {} last read or wrote it; \
@@ -125,6 +125,29 @@ mod tests {
             )
             .unwrap()
             .id
+    }
+
+    #[test]
+    fn image_export_checks_conflicts_and_missing_sources_before_writing() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path().join("drafts"));
+        let path = root.path().join("README.md");
+        std::fs::write(&path, "old\n").unwrap();
+        let id = create(&store, Some(LinkedFile::new(&path, b"old\n")));
+        let draft = store.load(&id).unwrap();
+        let src = draftmux_storage::images::store(&draft.dir, b"picture", "png").unwrap();
+        let text = format!("![]({src})");
+        store.save_text(&id, &text).unwrap();
+        std::fs::write(&path, "outside").unwrap();
+        assert!(save(&store, &[&id]).is_err());
+        assert!(!root.path().join("images").exists());
+        std::fs::remove_file(draft.dir.join(&src)).unwrap();
+        assert!(save(&store, &[&id, "--overwrite"]).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "outside");
+        draftmux_storage::images::store(&draft.dir, b"picture", "png").unwrap();
+        save(&store, &[&id, "--overwrite"]).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+        assert_eq!(std::fs::read(root.path().join(src)).unwrap(), b"picture");
     }
 
     #[test]

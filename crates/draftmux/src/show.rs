@@ -41,7 +41,7 @@ pub struct Args {
     /// Print the absolute path of the live draft.md instead of its text.
     #[arg(long, conflicts_with = "json")]
     path: bool,
-    /// Print the ID, title, target, status, path, linked file and text as
+    /// Print the ID, title, target, status, path, linked file, attachments and text as
     /// JSON.
     #[arg(long)]
     json: bool,
@@ -67,6 +67,8 @@ struct JsonOutput<'a> {
     path: &'a Path,
     #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<FileJson<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<PathBuf>,
     body: &'a str,
     fields: &'a markup::frontmatter::Fields,
 }
@@ -112,6 +114,10 @@ fn run(args: &Args, store: &Store, out: &mut impl Write, err: &mut impl Write) -
                 status: draft.meta.status,
                 path: &path,
                 file,
+                attachments: draftmux_storage::images::referenced(
+                    &draft.dir,
+                    &crate::drafts::image_sources(draft.meta.target, parsed.body),
+                )?,
                 body: parsed.body,
                 fields: &parsed.fields,
             };
@@ -402,6 +408,36 @@ mod tests {
         assert!(Path::new(path).is_absolute());
         assert_eq!(Path::new(path), draft.draft_path());
         assert_eq!(std::fs::read_to_string(path).unwrap(), BODY);
+    }
+
+    #[test]
+    fn json_lists_only_referenced_managed_images_once() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        let draft = create(&store, "Images", "/s/a.jsonl", "", 0);
+        let image = draftmux_storage::images::store(&draft.dir, b"one", "png").unwrap();
+        let other = draftmux_storage::images::store(&draft.dir, b"two", "png").unwrap();
+        let body = format!(
+            "![one]({image}) ![again][id]\n\n[id]: {image}\n\n```md\n![]({other})\n```\n\n[link]({other}) ![](../{other}) ![](images/logo.png)"
+        );
+        store
+            .save_text(
+                &draft.id,
+                &format!("---\ntitle: '![]({other})'\n---\n{body}"),
+            )
+            .unwrap();
+        let output = show(&store, &[&draft.id, "--json"]);
+        output.result.unwrap();
+        let json: serde_json::Value = serde_json::from_str(&output.out).unwrap();
+        assert_eq!(
+            json["attachments"],
+            serde_json::json!([draft.dir.join(image)])
+        );
+        assert_eq!(json["body"], body);
+        store.save_text(&draft.id, "removed").unwrap();
+        let output = show(&store, &[&draft.id, "--json"]);
+        output.result.unwrap();
+        assert!(!output.out.contains("attachments"));
     }
 
     #[test]
