@@ -3,6 +3,9 @@
 //! agent takes. Each backend's request runs the call its own way (see the
 //! `oneshot` modules of the `*-rpc` crates):
 //!
+//! Window mode starts without conversation history on every backend.
+//! In full mode:
+//!
 //! - pi continues a copy of the draft's session that keeps its session ID,
 //!   with the extension blocking every tool call.
 //! - Claude Code continues a copy of the draft's conversation as a new
@@ -20,7 +23,7 @@ use std::path::{Path, PathBuf};
 use draftmux_agent::generation::{Oneshot, Started};
 use draftmux_claude_rpc::DraftSession;
 use draftmux_pi_rpc::ThinkingLevel;
-use draftmux_storage::{Backend as DraftBackend, Draft, Meta};
+use draftmux_storage::{Backend as DraftBackend, Draft, Meta, SelectionContext};
 use shell_env::ShellEnv;
 
 use super::{Launch, Start};
@@ -150,6 +153,8 @@ pub(crate) fn launch(
 ) -> Result<Launch, String> {
     let meta = &draft.meta;
     let config = SelectionConfig::for_draft(meta);
+    let context = meta.settings.selection_context;
+    let fresh = context == SelectionContext::Window;
     let agent = Agent::of(&meta.backend);
     let cwd = meta.cwd.clone();
     let mut described = config.describe(agent);
@@ -157,6 +162,7 @@ pub(crate) fn launch(
     let mut streams = true;
     let oneshot: Box<dyn Oneshot> = match &meta.backend {
         DraftBackend::Pi(pi) => Box::new(draftmux_pi_rpc::oneshot::Oneshot {
+            fresh,
             pi: env.command(env.pi().map_err(|err| err.to_string())?),
             cwd: cwd.clone(),
             session_file: pi
@@ -174,13 +180,16 @@ pub(crate) fn launch(
             env.vars().to_vec(),
             cwd.clone(),
             crate::chat::draft_session(draft, claude),
+            fresh,
             config.model.clone(),
             config.effort.clone(),
         ),
         DraftBackend::Agy(_) => {
             let program = crate::chat::find_agy(env)?;
             let vars = env.vars().to_vec();
-            summary = meta.summary.clone();
+            if !fresh {
+                summary = meta.summary.clone();
+            }
             Box::new(Checked {
                 check: Box::new({
                     let (program, vars) = (program.clone(), vars.clone());
@@ -203,8 +212,8 @@ pub(crate) fn launch(
                 .as_ref()
                 .map(crate::opencode::model_ref);
             let server = match opencode.agent(&draft.id) {
-                Some(agent) => Server::Chat(agent),
-                None => own_server(env.vars().to_vec(), cwd.clone()),
+                Some(agent) if !fresh => Server::Chat(agent),
+                _ => own_server(env.vars().to_vec(), cwd.clone()),
             };
             described = format!(
                 "with {} {}",
@@ -220,12 +229,19 @@ pub(crate) fn launch(
             Box::new(Oneshot {
                 server,
                 session: session.session_id.clone(),
+                fresh,
                 model,
             })
         }
     };
     Ok(Launch {
-        start: Start { agent, cwd, config },
+        start: Start {
+            agent,
+            cwd,
+            config,
+            context,
+        },
+        instructions: meta.settings.instructions.clone(),
         oneshot,
         described,
         summary,
@@ -240,6 +256,7 @@ pub(super) fn claude(
     env: Vec<(OsString, OsString)>,
     cwd: PathBuf,
     session: DraftSession,
+    fresh: bool,
     model: Option<String>,
     effort: Option<String>,
 ) -> Box<dyn Oneshot> {
@@ -253,6 +270,7 @@ pub(super) fn claude(
             cwd,
             env,
             session,
+            fresh,
             model,
             effort,
         },
@@ -321,6 +339,7 @@ mod tests {
             SelectionConfig::default()
         );
         meta.settings = DraftSettings {
+            selection_context: Default::default(),
             instructions: None,
             context_files: false,
             selection_model: Some(draftmux_storage::ModelChoice {

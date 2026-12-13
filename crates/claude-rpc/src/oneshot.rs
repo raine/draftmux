@@ -51,6 +51,8 @@ pub struct Oneshot {
     /// The environment to take allowlisted variables from.
     pub env: Vec<(OsString, OsString)>,
     pub session: DraftSession,
+    /// Keep the login but never resume the conversation.
+    pub fresh: bool,
     /// None continues on the session's own model.
     pub model: Option<String>,
     /// As `--effort` takes it; none leaves the model's default.
@@ -74,7 +76,7 @@ impl Oneshot {
         let storage = self.session.storage(&home(self.env.iter()));
         let mut copy = None;
         for retry in [false, true] {
-            let Some(source) = self.session.conversation(&storage)? else {
+            let Some(source) = generation::Oneshot::conversation(self)? else {
                 break;
             };
             match Snapshot::take(&source, temp) {
@@ -187,6 +189,9 @@ impl generation::Oneshot for Oneshot {
     /// The file holding the conversation the request continues; `None`
     /// before the session has started.
     fn conversation(&self) -> Result<Option<PathBuf>, String> {
+        if self.fresh {
+            return Ok(None);
+        }
         let storage = self.session.storage(&home(self.env.iter()));
         self.session.conversation(&storage)
     }
@@ -342,6 +347,7 @@ mod tests {
             .into_iter()
             .map(|(k, v)| (k.into(), v.into()))
             .collect(),
+            fresh: false,
             session: DraftSession {
                 id: ID.into(),
                 dir: dir.to_path_buf(),
@@ -378,6 +384,17 @@ mod tests {
         "--model",
         "haiku",
     ];
+
+    #[test]
+    fn fresh_request_ignores_even_an_unavailable_transcript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut request = oneshot(tmp.path(), tmp.path());
+        request.session.transcript = Some(tmp.path().join(format!("gone/{ID}.jsonl")));
+        request.fresh = true;
+        request.model = Some("haiku".into());
+        assert_eq!(args(&request.command(tmp.path()).unwrap()), BASE);
+        assert_eq!(generation::Oneshot::conversation(&request).unwrap(), None);
+    }
 
     #[test]
     fn a_session_not_started_yet_starts_a_new_unsaved_one() {

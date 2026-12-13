@@ -1,7 +1,7 @@
 //! One-off pi requests about a draft, such as selection actions, through
 //! the [`draftmux_agent::generation`] contract.
 //!
-//! Each request continues a copy of the draft's session in a temporary
+//! In full mode a request continues a copy of the draft's session in a temporary
 //! directory: `pi --mode json -p --session <temp>/<copy> -e <ext>`. The copy
 //! keeps the session ID, which OpenAI providers key their prompt cache on.
 //! It runs with the draft's profile and cwd, the prompt on stdin and
@@ -31,6 +31,8 @@ pub struct Oneshot {
     pub cwd: PathBuf,
     /// The draft's session file, which the request continues a copy of.
     pub session_file: PathBuf,
+    /// Start without history, inheriting only model and thinking settings.
+    pub fresh: bool,
     /// The draft's profile, `PI_CODING_AGENT_DIR`.
     pub agent_dir: PathBuf,
     /// The bundled extension.
@@ -51,23 +53,75 @@ impl generation::Oneshot for Oneshot {
 
     fn start(self: Box<Self>, temp_parent: &Path) -> Result<Box<dyn generation::Started>, String> {
         let temp = temp_dir(temp_parent)?;
-        let copy = temp.path().join(
-            self.session_file
-                .file_name()
-                .ok_or("The draft's session has no file name")?,
-        );
-        std::fs::copy(&self.session_file, &copy).map_err(|err| {
-            format!(
-                "Couldn't copy the draft's session {}: {err}",
-                self.session_file.display()
-            )
-        })?;
-        let command = self.command(&copy);
+        let mut request = *self;
+        let command = if request.fresh {
+            if request.model.is_none() {
+                (request.model, request.thinking) = session_settings(&request.session_file)?;
+            }
+            request.command(None)
+        } else {
+            let copy = temp.path().join(
+                request
+                    .session_file
+                    .file_name()
+                    .ok_or("The draft's session has no file name")?,
+            );
+            std::fs::copy(&request.session_file, &copy).map_err(|err| {
+                format!(
+                    "Couldn't copy the draft's session {}: {err}",
+                    request.session_file.display()
+                )
+            })?;
+            request.command(Some(&copy))
+        };
         Ok(Box::new(Started {
             process: Spawned::spawn("pi", command, true)?,
             _temp: temp,
         }))
     }
+}
+
+/// Follow the active branch back from the leaf. An assistant message also
+/// records the model, including in sessions without a model change entry.
+fn session_settings(path: &Path) -> Result<(Option<String>, Option<ThinkingLevel>), String> {
+    let data = std::fs::read_to_string(path)
+        .map_err(|err| format!("Couldn't read pi model settings: {err}"))?;
+    let mut parent = None;
+    let mut model = None;
+    let mut thinking = None;
+    for line in data.lines().rev().filter(|line| !line.trim().is_empty()) {
+        let entry: Value = serde_json::from_str(line)
+            .map_err(|err| format!("Couldn't read pi model settings: {err}"))?;
+        if parent.as_deref().is_some_and(|id| entry["id"] != id) {
+            continue;
+        }
+        let message = &entry["message"];
+        if model.is_none() {
+            let pair = match entry["type"].as_str() {
+                Some("model_change") => Some((&entry["provider"], &entry["modelId"])),
+                Some("message") if message["role"] == "assistant" => {
+                    Some((&message["provider"], &message["model"]))
+                }
+                _ => None,
+            };
+            if let Some((provider, id)) = pair {
+                model = provider
+                    .as_str()
+                    .zip(id.as_str())
+                    .map(|(p, m)| format!("{p}/{m}"));
+            }
+        }
+        if thinking.is_none() && entry["type"] == "thinking_level_change" {
+            thinking = entry["thinkingLevel"]
+                .as_str()
+                .and_then(ThinkingLevel::parse);
+        }
+        parent = entry["parentId"].as_str().map(str::to_owned);
+        if parent.is_none() || (model.is_some() && thinking.is_some()) {
+            break;
+        }
+    }
+    Ok((model, thinking))
 }
 
 /// A directory of its own in `parent` for a request's files.
@@ -79,29 +133,33 @@ pub(crate) fn temp_dir(parent: &Path) -> Result<tempfile::TempDir, String> {
 }
 
 impl Oneshot {
-    /// pi continuing `session_copy`, a copy of the draft's session that
+    /// Without a copy pi starts without persistence. Full mode continues
+    /// `session_copy`, a copy of the draft's session that
     /// keeps its session ID: OpenAI providers key their prompt cache on it,
     /// so the request reads the cache the draft's chat and earlier requests
     /// wrote, where a fork's new ID would miss it every time.
-    fn command(mut self, session_copy: &Path) -> Command {
+    fn command(mut self, session_copy: Option<&Path>) -> Command {
         let pi = &mut self.pi;
         // The prompt goes to stdin, which pi reads as the prompt: Windows
         // limits a command line to 32K characters, and a `.cmd` shim's
         // arguments can't span lines.
-        pi.args(["--mode", "json"])
-            .arg("-p")
-            .arg("--session")
-            .arg(session_copy)
-            .arg("-e")
-            .arg(&self.extension);
+        pi.args(["--mode", "json"]).arg("-p");
+        if let Some(copy) = session_copy {
+            pi.arg("--session").arg(copy);
+        } else {
+            pi.arg("--no-session");
+        }
+        pi.arg("-e").arg(&self.extension);
         if !self.context_files {
             pi.arg("--no-context-files");
         }
         if let Some(model) = &self.model {
             pi.arg("--model").arg(model);
-            if let Some(thinking) = self.thinking {
-                pi.arg("--thinking").arg(thinking.as_str());
-            }
+        }
+        if (self.model.is_some() || self.fresh)
+            && let Some(thinking) = self.thinking
+        {
+            pi.arg("--thinking").arg(thinking.as_str());
         }
         pi.current_dir(&self.cwd)
             .env("PI_CODING_AGENT_DIR", &self.agent_dir)
@@ -390,10 +448,29 @@ mod tests {
     }
 
     #[test]
+    fn fresh_settings_follow_the_active_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("draft.jsonl");
+        std::fs::write(
+            &file,
+            r#"{"type":"model_change","id":"a","provider":"p","modelId":"m"}
+{"type":"model_change","id":"b","parentId":"a","provider":"other","modelId":"other"}
+{"type":"thinking_level_change","id":"c","parentId":"a","thinkingLevel":"high"}
+{"type":"message","id":"d","parentId":"c","message":{"role":"user","content":"private"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            session_settings(&file).unwrap(),
+            (Some("p/m".into()), Some(ThinkingLevel::High))
+        );
+    }
+
+    #[test]
     fn command_continues_the_session_copy_with_selection_mode() {
         let oneshot = |pi: Command| Oneshot {
             pi,
             cwd: "/repo".into(),
+            fresh: false,
             session_file: "/drafts/s.jsonl".into(),
             agent_dir: "/profile".into(),
             extension: "/ext/draftmux.ts".into(),
@@ -401,9 +478,14 @@ mod tests {
             thinking: None,
             context_files: true,
         };
+        let mut fresh = oneshot(Command::new("pi"));
+        fresh.fresh = true;
+        let cmd = fresh.command(None);
+        assert!(cmd.get_args().any(|arg| arg == "--no-session"));
+        assert!(!cmd.get_args().any(|arg| arg == "--session"));
         let args = |oneshot: Oneshot| -> Vec<String> {
             oneshot
-                .command(Path::new("/tmp/s/s.jsonl"))
+                .command(Some(Path::new("/tmp/s/s.jsonl")))
                 .get_args()
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect()
@@ -421,7 +503,7 @@ mod tests {
                 "/ext/draftmux.ts"
             ]
         );
-        let command = oneshot(Command::new("pi")).command(Path::new("/tmp/s/s.jsonl"));
+        let command = oneshot(Command::new("pi")).command(Some(Path::new("/tmp/s/s.jsonl")));
         assert_eq!(command.get_current_dir(), Some(Path::new("/repo")));
         let envs: Vec<_> = command.get_envs().collect();
         assert!(envs.contains(&("PI_CODING_AGENT_DIR".as_ref(), Some("/profile".as_ref()))));
@@ -433,7 +515,7 @@ mod tests {
         chosen.env("PI_CACHE_RETENTION", "none");
         assert!(
             oneshot(chosen)
-                .command(Path::new("/s.jsonl"))
+                .command(Some(Path::new("/s.jsonl")))
                 .get_envs()
                 .any(|env| env == ("PI_CACHE_RETENTION".as_ref(), Some("none".as_ref()))),
             "the user's retention is kept"
@@ -476,6 +558,7 @@ mod tests {
         let oneshot = Box::new(Oneshot {
             pi,
             cwd: parent.path().into(),
+            fresh: false,
             session_file: session_file.clone(),
             agent_dir: "/profile".into(),
             extension: "/ext".into(),

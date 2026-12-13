@@ -23,7 +23,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use draftmux_agent::generation::{Cancelled, Failure, Oneshot, Started, Usage};
-use draftmux_storage::{Meta, Target};
+use draftmux_storage::{Meta, SelectionContext, Target};
 use serde::Deserialize;
 
 #[cfg(test)]
@@ -34,11 +34,10 @@ mod stream;
 pub(crate) use launch::{Agent, SelectionConfig};
 use stream::{Format, Stream};
 
-/// A selection call waits for a full model turn over the whole session.
+/// Full context can take a whole model turn over a long conversation.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// pi gets the prompt on the command line, and macOS limits arguments plus
-/// environment to 1 MiB.
+/// Limit the selection prompt independently of any session history.
 const MAX_PROMPT_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +79,7 @@ pub struct Launch {
     /// The draft's hand-off summary, which the prompt carries to an agent
     /// that knows the conversation from it only.
     pub summary: Option<String>,
+    pub instructions: Option<String>,
     /// The agent streams its reply and loads its session before it takes
     /// the prompt; one that doesn't answers in one piece, with no previews.
     pub streams: bool,
@@ -89,6 +89,7 @@ pub struct Launch {
 /// calls with the same start the same way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Start {
+    pub context: SelectionContext,
     pub agent: Agent,
     pub cwd: PathBuf,
     pub config: SelectionConfig,
@@ -278,7 +279,16 @@ fn run_with_usage(
     usage: &mut Option<Usage>,
     mut preview: impl FnMut(Vec<String>),
 ) -> Result<Vec<String>, String> {
-    let prompt = with_summary(prompt(request)?, launch.summary.as_deref());
+    let (mode, prompt) = match launch.start.context {
+        SelectionContext::Full => (
+            "full",
+            with_summary(prompt(request)?, launch.summary.as_deref()),
+        ),
+        SelectionContext::Window => (
+            "window",
+            window_prompt(request, launch.instructions.as_deref())?,
+        ),
+    };
     let name = launch.start.agent.name();
     let (started, reused) = if launch.streams {
         let key = WarmKey::of(&launch)?;
@@ -303,7 +313,7 @@ fn run_with_usage(
         stream.event(event, &mut |options| preview(with_whitespace(options)))
     });
     eprintln!(
-        "{} draftmux: selection call on {name} {} ({}); thinking blocks {}{}",
+        "{} draftmux: selection call on {name} {} ({}, context {mode}); thinking blocks {}{}",
         crate::diagnostics::timestamp(),
         timings(sent, reused, stream.timings(), &output),
         launch.described,
@@ -386,6 +396,49 @@ pub(crate) fn syntax(target: Target) -> &'static str {
             "plain text, such as an email body (no Markdown syntax such as **bold**, # headings, backticks, [text](url) links or tables; write URLs in full; no subject line)"
         }
     }
+}
+
+/// Keep at most this many Unicode scalar values on each side. The selected
+/// passage itself must survive intact, even when it exceeds this budget.
+const WINDOW_CHARS: usize = 2000;
+
+fn window_prompt(request: &Request, instructions: Option<&str>) -> Result<String, String> {
+    let before = &request.text[..request.range.start];
+    let after = &request.text[request.range.end..];
+    let mut text = String::new();
+    if let Some((cut, ch)) = before.char_indices().rev().nth(WINDOW_CHARS) {
+        text.push_str("[...]\n");
+        text.push_str(&before[cut + ch.len_utf8()..]);
+    } else {
+        text.push_str(before);
+    }
+    let start = text.len();
+    text.push_str(request.selected());
+    let range = start..text.len();
+    if let Some((cut, _)) = after.char_indices().nth(WINDOW_CHARS) {
+        text.push_str(&after[..cut]);
+        text.push_str("\n[...]");
+    } else {
+        text.push_str(after);
+    }
+    let mut result = prompt(&Request {
+        target: request.target,
+        text,
+        range,
+        action: request.action.clone(),
+        alternatives: request.alternatives,
+    })?;
+    result.push_str(
+        "\n\nUse only the supplied draft excerpt. Ellipses in brackets mark omitted text.",
+    );
+    if let Some(instructions) = instructions {
+        result.push_str("\n\nDrafting instructions:\n");
+        result.push_str(instructions);
+    }
+    if result.len() > MAX_PROMPT_BYTES {
+        return Err("The selection and instructions are too long".into());
+    }
+    Ok(result)
 }
 
 /// Starts with a fixed line, so pi never reads it as a flag (`-…`) or a
@@ -621,6 +674,7 @@ mod tests {
     fn launch(agent: Agent, cwd: &Path, oneshot: Box<dyn Oneshot>) -> Launch {
         Launch {
             start: Start {
+                context: SelectionContext::Full,
                 agent,
                 cwd: cwd.to_path_buf(),
                 config: SelectionConfig::default(),
@@ -628,6 +682,7 @@ mod tests {
             oneshot,
             described: String::new(),
             summary: None,
+            instructions: None,
             streams: agent != Agent::Opencode,
         }
     }
@@ -656,6 +711,7 @@ mod tests {
                 pi,
                 cwd: cwd.to_path_buf(),
                 session_file,
+                fresh: false,
                 agent_dir,
                 extension,
                 model: config.model,
@@ -681,12 +737,35 @@ mod tests {
                 env,
                 cwd.to_path_buf(),
                 session,
+                false,
                 model.map(Into::into),
                 None,
             ),
         );
         launch.start.config.model = model.map(Into::into);
         launch
+    }
+
+    #[test]
+    fn window_keeps_the_selection_and_bounds_both_sides_in_characters() {
+        let left = "🍎".repeat(WINDOW_CHARS);
+        let right = "界".repeat(WINDOW_CHARS);
+        let passage = "é".repeat(WINDOW_CHARS + 1);
+        let draft = format!("secret{left}{passage}{right}hidden");
+        let mut req = request(&draft, &passage, Action::Instruction("Shorten".into()));
+        req.target = Target::Slack;
+        let result = window_prompt(&req, Some("Keep names")).unwrap();
+        assert!(result.contains(&format!("[...]\n{left}{START}{passage}{END}{right}\n[...]")));
+        assert!(!result.contains("secret") && !result.contains("hidden"));
+        assert!(
+            result.contains("Shorten") && result.contains("Keep names") && result.contains("Slack")
+        );
+        assert!(prompt(&req).unwrap().contains("secret"));
+        let req = cursor(&format!("{left}here{right}hidden"), "here", true);
+        let result = window_prompt(&req, None).unwrap();
+        assert!(result.contains(&format!("{left}{CURSOR}here")));
+        assert!(!result.contains("hidden"));
+        assert_eq!(result.matches("[...]").count(), 1);
     }
 
     #[test]
@@ -1090,7 +1169,7 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         fs::write(
             &script,
             format!(
-                "cat > \"$0.stdin\"\ncat '{}'\n",
+                "echo \"$@\" > \"$0.args\"\ncat > \"$0.stdin\"\ncat '{}'\n",
                 dir.join("events").display()
             ),
         )
@@ -1098,6 +1177,56 @@ echo '{"type":"agent_settled","aborted":false}'"#,
         let mut pi = Command::new("/bin/sh");
         pi.arg(&script);
         pi
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn window_never_reuses_full_context_or_sends_the_handoff_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        let pi = streaming_pi(dir.path(), r#"{"alternatives":["here"]}"#);
+        let session_file = dir.path().join("draft.jsonl");
+        fs::write(
+            &session_file,
+            r#"{"type":"model_change","provider":"test","modelId":"fast","id":"a"}
+{"type":"thinking_level_change","parentId":"a","id":"b","thinkingLevel":"high"}"#,
+        )
+        .unwrap();
+        let mut launch = launch(
+            Agent::Pi,
+            dir.path(),
+            Box::new(draftmux_pi_rpc::oneshot::Oneshot {
+                pi,
+                cwd: dir.path().into(),
+                session_file,
+                fresh: true,
+                agent_dir: dir.path().into(),
+                extension: "/ext".into(),
+                model: None,
+                thinking: None,
+                context_files: false,
+            }),
+        );
+        launch.summary = Some("private history".into());
+        launch.instructions = Some("Keep names".into());
+        let full = WarmKey::of(&launch).unwrap();
+        launch.start.context = SelectionContext::Window;
+        assert_ne!(full, WarmKey::of(&launch).unwrap());
+        let req = request("Hi there", "there", Action::Alternatives);
+        run(
+            launch,
+            &req,
+            dir.path(),
+            None,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        let sent = fs::read_to_string(dir.path().join("pi.stdin")).unwrap();
+        let args = fs::read_to_string(dir.path().join("pi.args")).unwrap();
+        assert!(args.contains("--no-session") && !args.contains("--session"));
+        assert!(args.contains("--model test/fast --thinking high"));
+        assert!(sent.contains("Keep names"));
+        assert!(!sent.contains("private history"));
     }
 
     #[cfg(unix)]
@@ -1647,6 +1776,7 @@ exit {status}
             Agent::Opencode,
             cwd,
             Box::new(draftmux_opencode_rpc::oneshot::Oneshot {
+                fresh: false,
                 server: launch::own_server(env, cwd.to_path_buf()),
                 session: session.into(),
                 model,

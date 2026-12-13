@@ -22,7 +22,7 @@ use draftmux_settings::{
     ALTERNATIVES, DraftBackend, DraftingModel, Handoff, PiReads, Resolved, Rule, Scope,
     SelectionModel, Settings, Source, Trust, default_profile, pi_reads, tilde_path,
 };
-use draftmux_storage::{OpencodeModel, Target};
+use draftmux_storage::{OpencodeModel, SelectionContext, Target};
 use editor::{Editor, EditorEvent, EditorStyle};
 use gpui::{
     Anchor, AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Global,

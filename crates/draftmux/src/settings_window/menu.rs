@@ -17,6 +17,7 @@ pub(super) enum Field {
     Alternatives,
     Backend,
     Handoff,
+    SelectionContext,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +39,14 @@ pub(super) enum Choice {
     Alternatives(usize),
     Backend(DraftBackend),
     Handoff(Handoff),
+    SelectionContext(SelectionContext),
+}
+
+pub(super) fn selection_context_label(context: SelectionContext) -> SharedString {
+    match context {
+        SelectionContext::Full => "Full".into(),
+        SelectionContext::Window => "Window".into(),
+    }
 }
 
 pub(super) fn handoff_label(handoff: Handoff) -> SharedString {
@@ -175,6 +184,14 @@ impl SettingsWindow {
                 backend_label,
                 Choice::Backend,
             ),
+            Field::SelectionContext => values(
+                [SelectionContext::Full, SelectionContext::Window],
+                own.selection_context,
+                resolved.selection_context.value,
+                is_rule,
+                selection_context_label,
+                Choice::SelectionContext,
+            ),
             Field::Handoff => values(
                 [Handoff::FullHistory, Handoff::Summary],
                 own.handoff,
@@ -207,6 +224,10 @@ impl SettingsWindow {
             Field::Backend => (
                 backend_label(inherited.backend.value),
                 own.backend.is_none(),
+            ),
+            Field::SelectionContext => (
+                selection_context_label(inherited.selection_context.value),
+                own.selection_context.is_none(),
             ),
             Field::Handoff => (
                 handoff_label(inherited.handoff.value),
@@ -276,6 +297,9 @@ impl SettingsWindow {
             Choice::Backend(backend) => {
                 self.update_scope(|scope| scope.backend = Some(backend), cx)
             }
+            Choice::SelectionContext(context) => {
+                self.update_scope(|scope| scope.selection_context = Some(context), cx)
+            }
             Choice::Handoff(handoff) => {
                 self.update_scope(|scope| scope.handoff = Some(handoff), cx)
             }
@@ -300,6 +324,7 @@ impl SettingsWindow {
                 Field::Target => scope.target = None,
                 Field::Backend => scope.backend = None,
                 Field::Handoff => scope.handoff = None,
+                Field::SelectionContext => scope.selection_context = None,
                 Field::ContextFiles => scope.context_files = None,
                 Field::Alternatives => {}
             },

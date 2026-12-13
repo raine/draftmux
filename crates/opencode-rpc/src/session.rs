@@ -51,15 +51,19 @@ pub fn session_info(
     timeout: Duration,
 ) -> Result<SessionInfo, Error> {
     with_server(command, timeout, |client| {
-        let answer = client.get(&format!("/api/session/{session}"))?;
-        let data = &answer["data"];
-        let directory = data["location"]["directory"]
-            .as_str()
-            .ok_or_else(|| Error::Protocol("the session has no directory".into()))?;
-        Ok(SessionInfo {
-            directory: directory.into(),
-            model: ModelRef::from_json(&data["model"]),
-        })
+        session_info_with(client, session)
+    })
+}
+
+fn session_info_with(client: &Client, session: &str) -> Result<SessionInfo, Error> {
+    let answer = client.get(&format!("/api/session/{session}"))?;
+    let data = &answer["data"];
+    let directory = data["location"]["directory"]
+        .as_str()
+        .ok_or_else(|| Error::Protocol("the session has no directory".into()))?;
+    Ok(SessionInfo {
+        directory: directory.into(),
+        model: ModelRef::from_json(&data["model"]),
     })
 }
 
@@ -191,6 +195,26 @@ pub fn generate(
     })
 }
 
+/// Read only the draft's directory and model. Never fork its messages.
+pub(crate) fn generate_fresh(
+    command: &CommandFactory,
+    session: &str,
+    model: Option<&ModelRef>,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<String, Error> {
+    with_server(command, timeout, |client| {
+        let info = session_info_with(client, session)?;
+        let temporary = create_with(client, &info.directory, model.or(info.model.as_ref()), true)?;
+        let answer = generate_on(client, &temporary, prompt, timeout);
+        delete_temporary(client, &temporary);
+        match answer? {
+            Value::String(text) => Ok(text),
+            _ => unreachable!(),
+        }
+    })
+}
+
 /// `generate` on a running server; the text as a JSON string.
 pub(crate) fn generate_with(
     client: &Client,
@@ -219,10 +243,14 @@ pub(crate) fn generate_with(
             .and_then(|_| generate_on(client, &temporary, prompt, timeout));
         (temporary, answer)
     };
+    delete_temporary(client, &temporary);
+    answer
+}
+
+fn delete_temporary(client: &Client, temporary: &str) {
     if let Err(err) = client.call("DELETE", &format!("/api/session/{temporary}"), None, None) {
         eprintln!("opencode-rpc: couldn't delete the temporary session {temporary}: {err}");
     }
-    answer
 }
 
 /// `POST /api/session/:id/generate`.

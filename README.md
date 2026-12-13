@@ -181,9 +181,9 @@ starts a new conversation, and the draft's text stays as it is.
 - New drafts use the session's model unless Settings sets a Claude Code
   drafting model such as `sonnet`. The model chip changes a draft's model, and
   the draft keeps the choice.
-- Selection actions run in a throwaway copy of the conversation with no tools.
-  They use the draft's model unless Settings sets a Claude Code selection
-  model.
+- By default, selection actions run in a throwaway copy of the conversation
+  with no tools. They use the draft's model unless Settings sets a Claude Code
+  selection model.
 - If Draftmux can't run Claude Code, `open` reports an error instead of
   switching to pi.
 
@@ -202,7 +202,7 @@ starts a new conversation, and the draft's text stays as it is.
 - The model chip picks the draft's model and thinking level, and the draft
   keeps the choice.
 - Selection actions run in a new Antigravity session given the draft's
-  summary. Draftmux deletes that session afterwards with
+  summary in Full mode. Draftmux deletes that session afterwards with
   `agy conversations clean`. The draft's own session stays in agy's
   conversation list.
 - A hand-off from an agy session works in the directory agy's shell is in, and
@@ -223,9 +223,10 @@ starts a new conversation, and the draft's text stays as it is.
   left alone.
 - New drafts use the session's model unless Settings sets an OpenCode drafting
   model, with its variant. The model chip changes a draft's model and variant.
-- Selection actions ask the draft's session for a one-off answer without adding
-  to its history. With an OpenCode selection model set in Settings, the answer
-  comes from a temporary copy of the session on that model, deleted afterwards.
+- By default, selection actions ask the draft's session for a one-off answer
+  without adding to its history. With an OpenCode selection model set in
+  Settings, the answer comes from a temporary copy of the session on that
+  model, deleted afterwards.
 - Compacting uses opencode's own summary, so Draftmux's compaction instructions
   don't apply.
 - A summary hand-off, or a draft switched to opencode, starts a new archived
@@ -244,6 +245,24 @@ selection actions:
   { "name": "More formal", "prompt": "Rewrite in a more formal tone." }
 ]
 ```
+
+Under **Settings → Agent → All directories** or a directory rule, **Selection
+context** controls how much text selection actions and sentence completions
+send for new drafts. **Full** (the default) includes the whole draft and the
+agent's conversation or hand-off summary. Repeated clicks can cost tokens
+even when the provider caches the conversation.
+
+**Window** starts each request without chat history or a hand-off summary.
+It includes the selected text and up to 2,000 characters on either side,
+the target format and your drafting instructions. This can miss decisions
+made in chat. Both modes keep the answers out of the draft's chat history.
+To set Window for all new drafts in `settings.json`, use
+
+```json
+{ "defaults": { "selection_context": "window" } }
+```
+
+A directory rule can override this with `"selection_context": "full"`.
 
 A draft can start with YAML frontmatter for fields kept apart from the body,
 such as `title` for PRs and issues or `subject`, `to` and `cc` for emails.

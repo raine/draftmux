@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use draftmux_pi_rpc::ModelOverride;
-use draftmux_storage::{DraftSettings, ModelChoice, OpencodeModel, Target};
+use draftmux_storage::{DraftSettings, ModelChoice, OpencodeModel, SelectionContext, Target};
 
 use crate::{DraftBackend, DraftingModel, Handoff, Scope, SelectionModel, Settings, expand_home};
 
@@ -39,6 +39,7 @@ pub struct Resolved {
     pub opencode_selection_model: Sourced<SelectionModel<OpencodeModel>>,
     pub backend: Sourced<DraftBackend>,
     pub handoff: Sourced<Handoff>,
+    pub selection_context: Sourced<SelectionContext>,
     pub target: Sourced<Target>,
     /// The innermost scope that contributed is the source.
     pub instructions: Sourced<Option<String>>,
@@ -127,6 +128,11 @@ impl Settings {
                 SelectionModel::Drafting,
             ),
             backend: pick(&scopes, |s| s.backend.as_ref(), DraftBackend::SameAsSource),
+            selection_context: pick(
+                &scopes,
+                |s| s.selection_context.as_ref(),
+                SelectionContext::Full,
+            ),
             handoff: pick(&scopes, |s| s.handoff.as_ref(), Handoff::FullHistory),
             target: pick(&scopes, |s| s.target.as_ref(), Target::Github),
             instructions: self.instructions(rules),
@@ -171,6 +177,7 @@ impl Resolved {
     /// What a new draft keeps.
     pub fn draft_settings(&self) -> DraftSettings {
         DraftSettings {
+            selection_context: self.selection_context.value,
             instructions: self.instructions.value.clone(),
             context_files: self.context_files.value,
             selection_model: self.selection_model.value.model().map(|model| ModelChoice {
@@ -447,6 +454,37 @@ mod tests {
         assert_eq!(json["directories"][0]["opencode_drafting_model"], "session");
         let back: Settings = serde_json::from_value(json).unwrap();
         assert_eq!(back, settings);
+    }
+
+    #[test]
+    fn selection_context_cascades_and_stays_with_the_draft() {
+        let (_t, home) = home();
+        let resolve = |s: &Settings| s.resolve(&home.join("work/app"), &home).draft_settings();
+        assert_eq!(
+            resolve(&Settings::default()).selection_context,
+            SelectionContext::Full
+        );
+        let mut settings: Settings = serde_json::from_str(
+            r#"{
+            "defaults":{"selection_context":"window"},
+            "directories":[{"path":"~/work","selection_context":"full"}]
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(settings.directories[0].override_count(), 1);
+        assert_eq!(resolve(&settings).selection_context, SelectionContext::Full);
+        settings.directories.clear();
+        let kept = resolve(&settings);
+        assert_eq!(kept.selection_context, SelectionContext::Window);
+        assert_eq!(
+            serde_json::to_value(&kept).unwrap()["selection_context"],
+            "window"
+        );
+        assert_eq!(
+            serde_json::from_str::<DraftSettings>("{}").unwrap(),
+            DraftSettings::default()
+        );
+        assert!(serde_json::from_str::<Scope>(r#"{"selection_context":"other"}"#).is_err());
     }
 
     #[test]

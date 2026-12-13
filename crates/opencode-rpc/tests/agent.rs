@@ -961,6 +961,47 @@ fn method_paths(requests: &[Value]) -> Vec<String> {
 }
 
 #[test]
+fn generate_fresh_uses_only_session_metadata_and_deletes_the_empty_session() {
+    use draftmux_agent::generation::Oneshot as _;
+    use draftmux_opencode_rpc::oneshot::{Oneshot, Server};
+    let dir = tempfile::tempdir().unwrap();
+    let script = r#"
+> GET /api/session/ses_1
+< 200 {"data":{"location":{"directory":"/work"},"model":{"providerID":"p","id":"m","variant":"high"}}}
+> POST /api/session
+< 200 {"data":{"id":"ses_tmp"}}
+> POST /api/session/ses_tmp/generate
+< 200 {"data":{"text":"Fresh"}}
+"#;
+    let cmd = command(&dir, &[script], Arc::default());
+    let request = Box::new(Oneshot {
+        server: Server::Own(Box::new(move || Ok(cmd))),
+        session: SESSION.into(),
+        fresh: true,
+        model: None,
+    });
+    let started = request.start(dir.path()).unwrap();
+    started
+        .run("Shorten", TIMEOUT, &false.into(), &mut |_| Ok(()))
+        .unwrap();
+    let requests = recorded(&dir, 0);
+    assert_eq!(
+        method_paths(&requests),
+        [
+            "GET /api/session/ses_1",
+            "POST /api/session",
+            "PATCH /api/session/ses_tmp",
+            "POST /api/session/ses_tmp/generate",
+            "DELETE /api/session/ses_tmp",
+        ]
+    );
+    assert_eq!(
+        requests[2]["body"]["model"],
+        json!({"providerID":"p","id":"m","variant":"high"})
+    );
+}
+
+#[test]
 fn generate_on_another_model_answers_from_a_deleted_fork() {
     let dir = tempfile::tempdir().unwrap();
     let scripts = [

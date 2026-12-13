@@ -171,6 +171,21 @@ impl SettingsWindow {
             ),
             cx,
         );
+        let selection_context = self.scoped_row(
+            Field::SelectionContext,
+            "Selection context",
+            vec![description(c, "Full includes the draft and conversation or summary. Window uses nearby text and drafting instructions to reduce input tokens.")],
+            own.selection_context.is_some(),
+            inherited.map(|i| i.selection_context.source),
+            self.popup(
+                Field::SelectionContext,
+                selection_context_label(resolved.selection_context.value),
+                own.selection_context.is_none(),
+                Some(150.),
+                cx,
+            ),
+            cx,
+        );
         let profile_row = self.scoped_row(
             Field::Profile,
             "Profile",
@@ -223,7 +238,17 @@ impl SettingsWindow {
 
         let mut form = vec![
             group_title(c, "General").into_any_element(),
-            group(c, vec![target_row, instructions, backend_row, handoff_row]).into_any_element(),
+            group(
+                c,
+                vec![
+                    target_row,
+                    instructions,
+                    backend_row,
+                    handoff_row,
+                    selection_context,
+                ],
+            )
+            .into_any_element(),
             group_title(c, "pi").into_any_element(),
             group(c, vec![profile_row, drafting, selection, context_row]).into_any_element(),
         ];
@@ -232,7 +257,7 @@ impl SettingsWindow {
                 note(
                     c,
                     "Drafts continue on the model their source session used, and selection \
-                     actions reuse it, so the provider's prompt cache covers the forked \
+                     actions in Full mode can reuse the provider's prompt cache for the \
                      conversation. The profile's settings.json default only applies when a \
                      session names no model, as with Claude Code sessions converted to pi.",
                 )

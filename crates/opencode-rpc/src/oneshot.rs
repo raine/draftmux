@@ -37,6 +37,8 @@ pub struct Oneshot {
     pub server: Server,
     /// The draft's session ID.
     pub session: String,
+    /// Use an empty temporary session on a private server.
+    pub fresh: bool,
     /// With a model, a temporary copy of the session switched to it answers
     /// and is deleted afterwards; none answers on the session's own.
     pub model: Option<ModelRef>,
@@ -64,11 +66,17 @@ impl generation::Started for Oneshot {
         let Oneshot {
             server,
             session,
+            fresh,
             model,
         } = *self;
         let generate: Box<dyn FnOnce() -> Result<String, String> + Send> = {
             let prompt = prompt.to_owned();
             match server {
+                Server::Chat(_) if fresh => {
+                    return Err(Failure::Failed(
+                        "A fresh request needs its own opencode server".into(),
+                    ));
+                }
                 Server::Chat(agent) => Box::new(move || {
                     futures::executor::block_on(agent.generate(model, prompt, timeout))
                         .map_err(|err| err.to_string())
@@ -76,7 +84,12 @@ impl generation::Started for Oneshot {
                 Server::Own(command) => {
                     let command = command().map_err(Failure::Failed)?;
                     Box::new(move || {
-                        crate::generate(&command, &session, model.as_ref(), &prompt, timeout)
+                        let generate = if fresh {
+                            crate::session::generate_fresh
+                        } else {
+                            crate::generate
+                        };
+                        generate(&command, &session, model.as_ref(), &prompt, timeout)
                             .map_err(|err| err.to_string())
                     })
                 }

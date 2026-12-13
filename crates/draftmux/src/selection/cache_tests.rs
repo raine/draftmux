@@ -87,6 +87,7 @@ fn alternatives(word: &str) -> Request {
 fn launch(agent: Agent, cwd: &Path, oneshot: Box<dyn Oneshot>) -> Launch {
     Launch {
         start: Start {
+            context: Default::default(),
             agent,
             cwd: cwd.to_path_buf(),
             config: SelectionConfig::default(),
@@ -94,6 +95,7 @@ fn launch(agent: Agent, cwd: &Path, oneshot: Box<dyn Oneshot>) -> Launch {
         oneshot,
         described: "model of the session".into(),
         summary: None,
+        instructions: None,
         streams: true,
     }
 }
@@ -240,6 +242,7 @@ fn cache_pi_chat_and_selection_calls_share_it() {
                 pi: Command::new("pi"),
                 cwd: cwd.clone(),
                 session_file: session_file.clone(),
+                fresh: false,
                 agent_dir: agent_dir.clone(),
                 extension: extension.clone(),
                 model: None,
@@ -340,6 +343,7 @@ fn cache_claude_selection_calls_share_it() {
                 std::env::vars_os().collect(),
                 cwd.clone(),
                 session.clone(),
+                false,
                 None,
                 None,
             ),

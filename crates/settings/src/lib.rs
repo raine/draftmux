@@ -134,6 +134,8 @@ pub struct Scope {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handoff: Option<Handoff>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_context: Option<draftmux_storage::SelectionContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<Target>,
     /// Never empty; clearing the text unsets it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,6 +179,7 @@ impl Rule {
             s.opencode_selection_model.is_some(),
             s.backend.is_some(),
             s.handoff.is_some(),
+            s.selection_context.is_some(),
             s.target.is_some(),
             s.instructions.is_some() || self.replace_instructions,
             s.context_files.is_some(),

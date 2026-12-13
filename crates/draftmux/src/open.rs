@@ -2117,6 +2117,8 @@ cat > /dev/null
         fs::write(&transcript, claude_transcript(&cwd)).unwrap();
         let store = Store::new(tmp.path().join("drafts"));
         let mut settings = rule_on(tmp.path(), &profile);
+        settings.directories[0].scope.selection_context =
+            Some(draftmux_storage::SelectionContext::Window);
         settings.defaults.backend = Some(DraftBackend::Pi);
 
         let draft = create(
@@ -2134,6 +2136,7 @@ cat > /dev/null
         assert_eq!(
             meta.settings,
             DraftSettings {
+                selection_context: draftmux_storage::SelectionContext::Window,
                 instructions: Some("No emoji.\n\nCasual.".into()),
                 context_files: false,
                 selection_model: Some(ModelChoice {

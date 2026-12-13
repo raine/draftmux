@@ -613,11 +613,28 @@ pub enum Syntax {
     Markdown,
 }
 
+/// How much context selection actions receive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SelectionContext {
+    #[default]
+    Full,
+    Window,
+}
+
+impl SelectionContext {
+    fn is_full(&self) -> bool {
+        *self == Self::Full
+    }
+}
+
 /// The settings a draft keeps from its creation (see [`Meta::settings`]).
 /// A `meta.json` without `settings` loads with these defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DraftSettings {
+    #[serde(skip_serializing_if = "SelectionContext::is_full")]
+    pub selection_context: SelectionContext,
     /// Sent to the drafting agent by the bundled pi extension.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
@@ -634,6 +651,7 @@ impl Default for DraftSettings {
         Self {
             instructions: None,
             context_files: true,
+            selection_context: SelectionContext::Full,
             selection_model: None,
         }
     }
