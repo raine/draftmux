@@ -429,9 +429,11 @@ mod tests {
         let output = show(&store, &[&draft.id, "--json"]);
         output.result.unwrap();
         let json: serde_json::Value = serde_json::from_str(&output.out).unwrap();
+        let attachments = json["attachments"].as_array().unwrap();
+        assert_eq!(attachments.len(), 1);
         assert_eq!(
-            json["attachments"],
-            serde_json::json!([draft.dir.join(image)])
+            Path::new(attachments[0].as_str().unwrap()),
+            draft.dir.join(image)
         );
         assert_eq!(json["body"], body);
         store.save_text(&draft.id, "removed").unwrap();
