@@ -1,0 +1,115 @@
+"""Select packages once, before rroute mirrors the checkout without Git."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+SHARED_INPUTS = {
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain",
+    "checkle.toml", "scripts/check-cargo", "tools/prepare-check",
+}
+
+
+def workspace():
+    command = ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"]
+    metadata = json.loads(subprocess.check_output(command))
+    root = Path(metadata["workspace_root"])
+    directories = {}
+    dependencies = {}
+    for package in metadata["packages"]:
+        name = package["name"]
+        directory = Path(package["manifest_path"]).parent.relative_to(root)
+        directories[str(directory)] = name
+        # Include target-specific, build and dev dependencies on every platform.
+        dependencies[name] = {dep["name"] for dep in package["dependencies"]}
+
+    gpui = {
+        name for name, deps in dependencies.items()
+        if any(dep == "gpui" or dep.startswith(("gpui_", "gpui-")) for dep in deps)
+    }
+    while True:
+        users = {name for name, deps in dependencies.items() if deps & gpui}
+        if users <= gpui:
+            return directories, gpui
+        gpui.update(users)
+
+
+def git(*args):
+    return os.fsdecode(subprocess.check_output(["git", *args]))
+
+
+def changed_packages(directories):
+    all_packages = set(directories.values())
+    try:
+        on_main = git("branch", "--show-current").strip() == "main"
+        base = git("merge-base", "HEAD", "main@{upstream}" if on_main else "main").strip()
+        paths = (
+            git("diff", "--cached", "--no-renames", "--name-only", "-z", base, "--")
+            + git("diff", "--no-renames", "--name-only", "-z", "--")
+            + git("ls-files", "--others", "--exclude-standard", "-z")
+        )
+    except subprocess.CalledProcessError:
+        print("Cannot determine changes, selecting all packages", file=sys.stderr)
+        return all_packages
+
+    changed = set()
+    for path in paths.split("\0"):
+        if path.startswith("crates/"):
+            directory = "/".join(path.split("/", 2)[:2])
+            if directory not in directories:  # e.g. a removed crate
+                return all_packages
+            changed.add(directories[directory])
+        elif path in SHARED_INPUTS:
+            return all_packages
+        elif path.startswith((".cargo/", ".config/", "vendor/", "pi-extension/")):
+            return all_packages
+        elif path == "CHANGELOG.md" or path.startswith(
+            ("skills/", "macos/", "windows/", "linux/")
+        ):
+            changed.add("draftmux")
+    return changed
+
+
+def prepare(kind, *packages):
+    directories, gpui = workspace()
+    names = set(directories.values())
+    if kind in ("check", "check-all"):
+        lint = names - gpui
+        changed = changed_packages(directories) if kind == "check" else names
+        if changed & gpui:
+            skipped = " ".join(sorted(changed & gpui))
+            print(f"Skipping GPUI packages (use just check-app): {skipped}", file=sys.stderr)
+        tests = lint & changed
+    elif kind == "check-app":
+        lint = tests = gpui
+    elif kind == "check-pkg":
+        lint = tests = set(packages)
+        if lint - names:
+            sys.exit("Unknown workspace packages: " + " ".join(sorted(lint - names)))
+    else:
+        sys.exit(f"Unknown check: {kind}")
+    if not lint:
+        sys.exit("No packages selected for linting")
+    selected = " ".join(sorted(tests))
+    print(f"Testing: {selected or 'no changed non-GPUI packages'}", file=sys.stderr)
+    return {
+        "DRAFTMUX_LINT_PACKAGES": " ".join(sorted(lint)),
+        "DRAFTMUX_TEST_PACKAGES": selected,
+    }
+
+
+try:
+    if len(sys.argv) < 2:
+        sys.exit("Expected check, check-all, check-app or check-pkg")
+    if sys.argv[1] == "--local":
+        env = prepare(*sys.argv[2:])
+        os.environ.update(env, RROUTE_SIDE="local")
+        os.execv("scripts/run-checks", ["scripts/run-checks", *sys.argv[2:]])
+    print(json.dumps({"env": prepare(*sys.argv[1:])}))
+except subprocess.CalledProcessError as error:
+    sys.exit(error.returncode)
+except OSError as error:
+    sys.exit(f"prepare-check: {error}")

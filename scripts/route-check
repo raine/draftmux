@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case ${RROUTE:-auto} in
+  0) exec python3 -I tools/prepare-check --local "$@" ;;
+  1 | auto) ;;
+  *) echo 'RROUTE must be 0, 1 or auto' >&2; exit 2 ;;
+esac
+if ! command -v rroute >/dev/null; then
+  if [[ ${RROUTE:-auto} == 1 ]]; then
+    echo 'RROUTE=1 requires rroute' >&2
+    exit 127
+  fi
+  exec python3 -I tools/prepare-check --local "$@"
+fi
+
+has_alias() {
+  local host
+  host=$(ssh -G "$1" 2>/dev/null | awk '$1 == "hostname" { print $2 }') || return 1
+  [[ -n $host && $host != "$1" ]]
+}
+
+if [[ ! ${RROUTE_HOST+x} ]] && has_alias gasm-remote; then
+  export RROUTE_HOST=gasm-remote
+fi
+if [[ -n ${RROUTE_HOST:-} && ! ${RROUTE_WAKE_RELAY+x} ]] && has_alias wake-relay; then
+  export RROUTE_WAKE_RELAY=wake-relay
+fi
+exec rroute run checks -- "$@"

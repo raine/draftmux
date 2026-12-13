@@ -11,3 +11,22 @@ command = ["cargo", "clippy", "--message-format=json", "--target-dir", "target/c
 [[group]]
 name = "fast-readonly"
 checks = ["format-check", "cargo-machete"]
+
+# scripts/route-check prepares the two package lists on the client.
+[[check]]
+name = "lint-packages"
+mode = "cargo"
+command = ["scripts/check-cargo", "clippy"]
+
+[[check]]
+name = "test-packages"
+mode = "cargo"
+command = ["scripts/check-cargo", "test"]
+
+[[group]]
+name = "packages"
+checks = ["lint-packages", "test-packages"]
+
+[[group]]
+name = "check"
+checks = ["fast-readonly", "packages"]

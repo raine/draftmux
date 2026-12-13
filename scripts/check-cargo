@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case $1 in
+  clippy) packages=${DRAFTMUX_LINT_PACKAGES:?run via just check} ;;
+  test) packages=${DRAFTMUX_TEST_PACKAGES?run via just check} ;;
+  *) exit 2 ;;
+esac
+[[ -n $packages ]] || exit 0
+
+# An empty selection would run Cargo's default member, the GPUI app.
+read -r -a names <<<"$packages"
+args=(--locked -j 2 --message-format=json)
+for name in "${names[@]}"; do args+=(-p "$name"); done
+if [[ $1 == clippy ]]; then
+  exec cargo clippy "${args[@]}" --target-dir target/clippy --all-targets -- -D warnings -D clippy::all
+fi
+exec cargo test "${args[@]}" --target-dir target/test

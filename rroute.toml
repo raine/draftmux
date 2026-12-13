@@ -1,3 +1,13 @@
+[routes.checks]
+argv = ["scripts/run-checks"]
+prepare = ["python3", "-I", "tools/prepare-check"]
+cwd = "root"
+excludes = ["history"]
+pull = [".rroute-check-logs/"]
+skip_pull_exit_codes = [78]
+retry_exit_codes = [78]
+replay_local = true
+
 [routes.check-fast-readonly]
 argv = ["checkle", "run", "fast-readonly"]
 # Checkle skips optional checks whose tools fail the version probe.

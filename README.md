@@ -271,21 +271,51 @@ cargo run -- app
 This uses your real drafts. On macOS, `just dev-app` builds and opens a separate
 `Draftmux Dev.app` with its own data directory.
 
-Run `just check-fast-readonly` for the formatting and unused-dependency checks
-used by the pre-commit gate. To use a configured Linux rroute worker, replace
-`linux-builder` with its SSH alias in the command below.
+### Checks
+
+Install Just and Python 3, then run `just install-quality-tools` for Checkle
+(0.1.2 or newer) and cargo-machete. Run `just install-hooks` once per clone.
+
+| Command | Coverage |
+| --- | --- |
+| `just check` | Formatting, unused dependencies, strict Clippy for all non-GPUI packages and tests for changed non-GPUI packages |
+| `just check-all` | Same checks with every non-GPUI package's tests |
+| `just check-app` | Strict Clippy and tests for all GPUI packages, including `shell-env` |
+| `just check-pkg draftmux-core markup` | Strict Clippy and tests for one or more Cargo package names, including GPUI if selected |
+| `just check-fast-readonly` | Formatting and unused dependencies, as in the local pre-commit gate |
+
+Checkle runs checks in parallel and stops on the first failure. Local logs
+are in `target/check-logs/`. The Rust checks select packages explicitly, so
+`cargo run` still defaults to the app. CI and `just clippy` cover the workspace.
+
+`just check` counts branch changes since the merge base with `main`, plus
+staged, unstaged and untracked files. On `main` it compares with the upstream
+to include unpushed commits. Shared inputs such as `Cargo.lock`, or a missing
+base, select all non-GPUI packages. For a crate change, only that package's
+tests run. Use `just check-all` for downstream coverage and `just check-app`
+for packages that depend on GPUI directly or through other workspace crates.
+
+### Remote checks
+
+With [rroute](https://github.com/raine/rroute) installed, the four Rust
+checks use `RROUTE_HOST` or discover the configured SSH alias `gasm-remote`.
+Set `RROUTE_HOST=''` to disable discovery. The optional `wake-relay` alias
+is used when `RROUTE_WAKE_RELAY` is unset. Package selection runs locally
+before upload, so the worker needs no Git history. The fast read-only
+command requires an explicit host for remote execution.
 
 ```sh
-RROUTE_HOST=linux-builder just check-fast-readonly
+RROUTE_HOST=linux-builder just check
+RROUTE=0 just check-app
 ```
 
 Routing requires matching rroute builds and rsync 3.x (3.1 or later) on both
-machines. Apple openrsync is unsupported. The worker needs Checkle,
-cargo-machete, and the project's Rust toolchain. Set `RROUTE=0` to run locally
-or `RROUTE=1` to require the worker. In automatic mode, the checks run locally
-if the rroute client is missing. The route pulls `.rroute-check-logs/` from
-the worker, where each Checkle run writes to a separate directory by default.
-To choose a different log directory, pass `--log-dir` through rroute directly.
+machines. Apple openrsync is unsupported. Install the same quality tools
+and Rust toolchain on the worker, plus the [Linux CI dependencies](.github/workflows/ci.yml)
+for GPUI. Set `RROUTE=0` to run locally or `RROUTE=1` to require the worker.
+Automatic mode falls back locally when the client or worker is unavailable.
+Check failures propagate. Each remote run pulls logs into its own directory
+under `.rroute-check-logs/`. For a custom fast check log path, use
 
 ```sh
 RROUTE_HOST=linux-builder rroute run check-fast-readonly -- --log-dir=custom

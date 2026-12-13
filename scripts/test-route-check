@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Exercise selection in a real Git checkout, with no Rust builds or SSH.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp"/{bin,worker,repo/{scripts,tools}}
+cp scripts/{route-check,run-checks,check-cargo} "$tmp/repo/scripts/"
+cp tools/prepare-check "$tmp/repo/tools/"
+cp justfile checkle.toml "$tmp/repo/"
+cp -R "$tmp/repo/scripts" "$tmp/repo/checkle.toml" "$tmp/worker/"
+cd "$tmp/repo"
+export PATH="$tmp/bin:$PATH" TRACE="$tmp/trace" WORKER="$tmp/worker"
+unset RROUTE_HOST RROUTE_WAKE_RELAY RROUTE_SIDE RROUTE
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+git init -q -b main
+git config user.name test
+git config user.email test@example.org
+mkdir -p crates/{core,agent,process,ui,shell-env}
+touch crates/{core,agent,process,ui}/lib.rs
+git add .
+git commit -qm base
+
+cat > "$tmp/bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+  metadata)
+    [[ -d .git ]] || exit 99
+    cat <<'JSON'
+{"workspace_root":"/src","packages":[
+  {"manifest_path":"/src/crates/core/Cargo.toml","name":"draftmux-core","dependencies":[]},
+  {"manifest_path":"/src/crates/process/Cargo.toml","name":"draftmux-process","dependencies":[]},
+  {"manifest_path":"/src/crates/agent/Cargo.toml","name":"draftmux-agent","dependencies":[]},
+  {"manifest_path":"/src/crates/markup/Cargo.toml","name":"markup","dependencies":[]},
+  {"manifest_path":"/src/crates/ui/Cargo.toml","name":"draftmux-ui","dependencies":[{"name":"shell-env"}]},
+  {"manifest_path":"/src/crates/shell-env/Cargo.toml","name":"shell-env","dependencies":[{"name":"gpui"}]}
+]}
+JSON
+    ;;
+  --version) ;;
+  *) echo "$*" >> "$TRACE"; exit "${FAIL_CARGO:-0}" ;;
+esac
+EOF
+cat > "$tmp/bin/checkle" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+[[ $1 == --version ]] && exit 0
+echo "$RROUTE_SIDE $*" >> "$TRACE"
+scripts/check-cargo clippy
+scripts/check-cargo test
+EOF
+cat > "$tmp/bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == -G ]] || exit 99
+echo "hostname $2.example.org"
+EOF
+cat > "$tmp/bin/rroute" <<'EOF'
+#!/usr/bin/env python3
+import json, os, subprocess, sys
+assert sys.argv[1:4] == ["run", "checks", "--"]
+args = sys.argv[4:]
+with open(os.environ["TRACE"], "a") as log:
+    print(os.getenv("RROUTE_HOST"), os.getenv("RROUTE_WAKE_RELAY"), file=log)
+prepared = subprocess.check_output(["python3", "-I", "tools/prepare-check", *args])
+os.environ.update(json.loads(prepared)["env"], RROUTE_SIDE="remote")
+os.chdir(os.environ["WORKER"])
+os.execv("scripts/run-checks", ["scripts/run-checks", *args])
+EOF
+ln -s /usr/bin/true "$tmp/bin/cargo-machete"
+chmod +x "$tmp/bin/"{cargo,checkle,rroute,ssh}
+
+run() {
+  : >| "$TRACE"
+  just "$@" 2>| "$tmp/stderr" || { cat "$tmp/stderr" >&2; return 1; }
+}
+expect() {
+  grep -Fq -- "$1" "$TRACE" || { echo "missing $1"; cat "$TRACE"; exit 1; }
+}
+all='-p draftmux-agent -p draftmux-core -p draftmux-process -p markup'
+test_args='test --locked -j 2 --message-format=json'
+RROUTE=0 run check  # main without upstream
+expect "$test_args $all"
+git branch upstream
+git branch -q --set-upstream-to=upstream main
+echo change >> crates/core/lib.rs
+git commit -qam unpushed
+RROUTE=0 run check
+expect "$test_args -p draftmux-core --target-dir"
+
+git switch -qc feature
+echo change >> crates/ui/lib.rs
+RROUTE=0 run check
+expect "local --log-dir target/check-logs run check"
+expect "clippy --locked -j 2 --message-format=json $all --target-dir"
+expect "--all-targets -- -D warnings -D clippy::all"
+grep -q 'just check-app.*draftmux-ui' "$tmp/stderr"
+if grep -q '^test ' "$TRACE"; then exit 1; fi
+
+echo change >> crates/core/lib.rs
+git commit -qm branch crates/core/lib.rs
+echo change >> crates/agent/lib.rs
+git add crates/agent/lib.rs
+echo change >> crates/process/lib.rs
+mkdir crates/markup
+touch "crates/markup/new file"
+run check
+expect "gasm-remote wake-relay"
+expect "remote --log-dir .rroute-check-logs/run."
+expect "$test_args $all"
+grep -q 'just check-app.*draftmux-ui' "$tmp/stderr"
+rm "crates/markup/new file"
+rm -rf "$WORKER/.rroute-check-logs"
+RROUTE_HOST='' run check
+grep -qx ' None' "$TRACE"
+expect "$test_args -p draftmux-agent -p draftmux-core -p draftmux-process --target-dir"
+RROUTE=0 run check-all
+expect "$test_args $all"
+touch Cargo.lock
+RROUTE=0 run check
+expect "$test_args $all"
+RROUTE=0 run check-app
+expect "$test_args -p draftmux-ui -p shell-env --target-dir"
+rm -rf "$WORKER/.rroute-check-logs"
+RROUTE_HOST=builder RROUTE_WAKE_RELAY='' run check-pkg shell-env draftmux-core
+expect "builder "
+expect "$test_args -p draftmux-core -p shell-env --target-dir"
+if RROUTE=0 run check-pkg bogus 2>/dev/null; then exit 1; fi
+grep -q 'Unknown workspace packages: bogus' "$tmp/stderr"
+status=0
+RROUTE=0 FAIL_CARGO=42 just check-all 2>| "$tmp/stderr" || status=$?
+[[ $status == 42 ]]
+
+# Hide both the fake client and any real one on the machine.
+rm "$tmp/bin/rroute"
+for tool in bash python3 cat git; do
+  ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
+done
+: >| "$TRACE"
+PATH="$tmp/bin" scripts/route-check check-pkg markup
+expect "$test_args -p markup --target-dir"
+if PATH="$tmp/bin" RROUTE=1 scripts/route-check check 2>/dev/null; then exit 1; fi
+echo "check routing and selection passed"

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case $1 in
+  check | check-all) group=check ;;
+  check-app | check-pkg) group=packages ;;
+  *) echo "unknown check: $1" >&2; exit 2 ;;
+esac
+
+logs=target/check-logs
+if [[ ${RROUTE_SIDE:-} == remote ]]; then
+  mkdir -- .rroute-check-logs
+  logs=$(mktemp -d .rroute-check-logs/run.XXXXXXXX)
+fi
+tools=(checkle cargo)
+if [[ $group == check ]]; then tools+=(cargo-machete); fi
+for tool in "${tools[@]}"; do
+  if ! "$tool" --version >/dev/null 2>&1; then
+    echo "Draftmux checks require a working $tool" >&2
+    exit 78
+  fi
+done
+echo "Checkle logs: $logs" >&2
+exec checkle --log-dir "$logs" run "$group"

@@ -5,6 +5,22 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
+# Run read-only checks, lint non-GPUI packages and test the changed ones
+check:
+    @scripts/route-check check
+
+# Run read-only checks and lint and test every non-GPUI package
+check-all:
+    @scripts/route-check check-all
+
+# Lint and test the GPUI packages
+check-app:
+    @scripts/route-check check-app
+
+# Lint and test the named workspace packages, including GPUI if selected
+check-pkg +packages:
+    @scripts/route-check check-pkg "$@"
+
 # Run cheap read-only checks in parallel, using rroute when RROUTE_HOST is set
 check-fast-readonly:
     @if [[ -n ${RROUTE_SIDE:-} || ${RROUTE:-auto} == 0 || \
@@ -95,6 +111,7 @@ dmg-layout:
 
 # Test the build, install and release scripts without cargo or credentials
 test-scripts:
+    scripts/test-route-check
     scripts/test-linux-install
     scripts/test-assemble-macos-app
     scripts/test-install
