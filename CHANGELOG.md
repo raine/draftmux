@@ -1,19 +1,39 @@
 # Changelog
 
-## Unreleased
+## v0.10.0 (2026-12-13)
 
+- New: Attach images to agent chat. Paste a screenshot, drop image files
+  into the chat or choose them with `+`. Sent images appear as thumbnails
+  in the conversation.
+- New: Paste or drop images into GitHub and Rich Text drafts. Draftmux
+  keeps the images with the draft and saves them alongside a linked
+  Markdown file. The agent can upload them when publishing a GitHub
+  issue or PR. [Pictures in drafts](README.md#pictures-in-drafts)
+- New: GitHub and Rich Text previews show Markdown images inline. Web
+  images load automatically, including when you reopen a draft.
 - New: The GitHub file preview renders HTML the way GitHub does. Centered
-  headings and paragraphs, badges and other images, `<table>` layouts with
-  Markdown in their cells, `<details>`, `<picture>` and inline tags such as
-  `<kbd>` and `<ins>` show as rendered rather than as source. Comments and
-  markup GitHub strips are hidden. Relative image paths load from the linked
-  file's folder, and web images load with the system's curl.
-- New: `draftmux open --model` drafts on a model other than the one Settings
-  chooses, with `--thinking` for its thinking level or effort. Ask the skill
-  for a model, such as `/draftmux PR description, use opus`. `draftmux models`
-  lists the models and thinking levels each agent offers.
+  headings and paragraphs, badges, tables with Markdown in their cells,
+  `<details>`, `<picture>` and inline tags such as `<kbd>` and `<ins>`
+  show as rendered. Comments and markup GitHub strips are hidden.
+- New: Draftmux is available for Intel Macs, including automatic updates
+  and installation through Homebrew.
+- New: Choose Window under Settings › Agent › Selection context to reduce
+  the cost of selection actions and sentence completions. The agent gets
+  the selection, up to 2,000 characters on either side and your drafting
+  instructions, without the conversation history. Full remains the
+  default. The setting applies to new drafts and can vary by directory.
+- New: Ask the skill to draft on a particular model, such as
+  `/draftmux PR description, use opus`. `draftmux open` accepts
+  `--model` and `--thinking`, and `draftmux models` lists the models
+  and thinking levels each agent offers.
 - Fix: On Linux, the selection popover's comment field takes the keyboard.
   Typing used to go to the draft and replace the selected text.
+- Fix: Images without alt text show their file name when they can't
+  load, instead of disappearing from the preview.
+- Fix: `/draftmux` finds Claude Code sessions when the profile's
+  `projects` directory is a symlink.
+- Fix: Changes you've kept retain their colored backgrounds in history,
+  making insertions and deletions easier to distinguish.
 
 ## v0.9.0 (2026-12-05)
 
