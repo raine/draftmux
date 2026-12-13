@@ -33,7 +33,7 @@ elif [ -n "${ANTIGRAVITY_CONVERSATION_ID:-}" ]; then
 elif [ -n "${PI_SESSION_ID:-}" ]; then
   f=${PI_SESSION_FILE:-}
 elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
-  f=$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -mindepth 2 -maxdepth 2 \
+  f=$(find -H "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -mindepth 2 -maxdepth 2 \
     -name "$CLAUDE_CODE_SESSION_ID.jsonl" -print -quit)
 elif [ "${PI_CODING_AGENT:-}" = true ]; then
   echo "draftmux: pi didn't set PI_SESSION_ID for bash; a pi extension that replaces the bash tool may not pass it through" >&2

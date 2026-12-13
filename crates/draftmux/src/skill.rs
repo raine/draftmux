@@ -864,4 +864,26 @@ mod tests {
         let err = locate(&[("DRAFTMUX_DRAFT_PATH", "/d/draft.md")]).unwrap_err();
         assert!(err.contains("already a Draftmux draft"), "{err}");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn locator_follows_symlinked_claude_projects_directory() {
+        let home = tempfile::tempdir().unwrap();
+        let shared = home.path().join(".claude/projects");
+        fs::create_dir_all(shared.join("p")).unwrap();
+        fs::write(shared.join("p/c1.jsonl"), "").unwrap();
+        let profile = home.path().join("Claude profile");
+        fs::create_dir(&profile).unwrap();
+        std::os::unix::fs::symlink(&shared, profile.join("projects")).unwrap();
+
+        let profile = profile.to_str().unwrap();
+        assert_eq!(
+            locate(&[
+                ("CLAUDE_CODE_SESSION_ID", "c1"),
+                ("CLAUDE_CONFIG_DIR", profile)
+            ])
+            .unwrap(),
+            ["--source", &format!("{profile}/projects/p/c1.jsonl")]
+        );
+    }
 }
