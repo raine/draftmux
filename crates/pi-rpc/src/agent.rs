@@ -69,17 +69,20 @@ impl LaunchSpec {
             command.arg("--no-context-files");
         }
         match &self.draft {
-            Some(draft) => draft_process(
-                &mut command,
-                &DraftProcess {
-                    extension: &draft.extension,
-                    cwd: &self.cwd,
-                    agent_dir: &self.agent_dir,
-                    draft_path: &draft.draft_path,
-                    instructions: draft.instructions.as_deref(),
-                    summary: draft.summary.as_deref(),
-                },
-            ),
+            Some(draft) => {
+                apply_empty_session_model(&mut command, &self.session_file);
+                draft_process(
+                    &mut command,
+                    &DraftProcess {
+                        extension: &draft.extension,
+                        cwd: &self.cwd,
+                        agent_dir: &self.agent_dir,
+                        draft_path: &draft.draft_path,
+                        instructions: draft.instructions.as_deref(),
+                        summary: draft.summary.as_deref(),
+                    },
+                )
+            }
             None => {
                 command
                     .current_dir(&self.cwd)
@@ -87,6 +90,51 @@ impl LaunchSpec {
             }
         }
         command
+    }
+}
+
+/// Pi restores model and thinking entries only when the session has messages.
+/// Recognize a metadata-only draft without reading a large conversation.
+pub(crate) fn apply_empty_session_model(command: &mut Command, path: &Path) {
+    use std::io::Read;
+
+    let Ok(file) = std::fs::File::open(path) else {
+        return;
+    };
+    const LIMIT: u64 = 16 * 1024;
+    let mut data = String::new();
+    if !matches!(file.take(LIMIT).read_to_string(&mut data), Ok(n) if n < LIMIT as usize) {
+        return;
+    }
+    let mut model = None;
+    let mut thinking = None;
+    for line in data.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        match entry["type"].as_str() {
+            Some("session") => {}
+            Some("model_change") => {
+                let (Some(provider), Some(id)) =
+                    (entry["provider"].as_str(), entry["modelId"].as_str())
+                else {
+                    return;
+                };
+                model = Some(format!("{provider}/{id}"));
+            }
+            Some("thinking_level_change") => {
+                thinking = entry["thinkingLevel"]
+                    .as_str()
+                    .and_then(ThinkingLevel::parse);
+            }
+            _ => return,
+        }
+    }
+    if let Some(model) = model {
+        command.arg("--model").arg(model);
+        if let Some(level) = thinking {
+            command.arg("--thinking").arg(level.as_str());
+        }
     }
 }
 
@@ -873,6 +921,30 @@ fn on_response(live: &mut Live, response: Response) -> Option<State> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_session_model_only_until_first_message() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut session = String::from("{\"type\":\"session\"}\n");
+        let args = |data: &str| {
+            std::fs::write(file.path(), data).unwrap();
+            let mut command = Command::new("pi");
+            apply_empty_session_model(&mut command, file.path());
+            command
+                .get_args()
+                .map(|arg| arg.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(args(&session).is_empty());
+        session.push_str(
+            r#"{"type":"model_change","provider":"p","modelId":"draft"}
+{"type":"thinking_level_change","thinkingLevel":"high"}
+"#,
+        );
+        assert_eq!(args(&session), ["--model", "p/draft", "--thinking", "high"]);
+        session.push_str(r#"{"type":"message","message":{"role":"user"}}"#);
+        assert!(args(&session).is_empty());
+    }
 
     #[test]
     fn long_cache_retention_keeps_a_chosen_one() {

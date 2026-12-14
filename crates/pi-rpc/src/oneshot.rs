@@ -146,6 +146,9 @@ impl Oneshot {
         pi.args(["--mode", "json"]).arg("-p");
         if let Some(copy) = session_copy {
             pi.arg("--session").arg(copy);
+            if self.model.is_none() {
+                crate::agent::apply_empty_session_model(pi, copy);
+            }
         } else {
             pi.arg("--no-session");
         }
@@ -483,6 +486,20 @@ mod tests {
         let cmd = fresh.command(None);
         assert!(cmd.get_args().any(|arg| arg == "--no-session"));
         assert!(!cmd.get_args().any(|arg| arg == "--session"));
+        let empty = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            empty.path(),
+            r#"{"type":"model_change","provider":"p","modelId":"draft"}"#,
+        )
+        .unwrap();
+        let mut selection = oneshot(Command::new("pi"));
+        let inherited = oneshot(Command::new("pi")).command(Some(empty.path()));
+        assert!(inherited.get_args().any(|arg| arg == "p/draft"));
+        selection.model = Some("p/selection".into());
+        let overridden = selection.command(Some(empty.path()));
+        assert!(!overridden.get_args().any(|arg| arg == "p/draft"));
+        assert!(overridden.get_args().any(|arg| arg == "p/selection"));
+
         let args = |oneshot: Oneshot| -> Vec<String> {
             oneshot
                 .command(Some(Path::new("/tmp/s/s.jsonl")))
