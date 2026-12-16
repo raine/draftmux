@@ -343,7 +343,7 @@ for packages that depend on GPUI directly or through other workspace crates.
 ### Remote checks
 
 With [rroute](https://github.com/raine/rroute) installed, the four Rust
-checks use `RROUTE_HOST` or discover the configured SSH alias `gasm-remote`.
+checks use `RROUTE_HOST` or discover the configured SSH alias `cachy-remote`.
 Set `RROUTE_HOST=''` to disable discovery. The optional `wake-relay` alias
 is used when `RROUTE_WAKE_RELAY` is unset. Package selection runs locally
 before upload, so the worker needs no Git history. The fast read-only

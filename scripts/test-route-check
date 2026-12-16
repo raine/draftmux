@@ -104,7 +104,7 @@ echo change >> crates/process/lib.rs
 mkdir crates/markup
 touch "crates/markup/new file"
 run check
-expect "gasm-remote wake-relay"
+expect "cachy-remote wake-relay"
 expect "remote --log-dir .rroute-check-logs/run."
 expect "$test_args $all"
 grep -q 'just check-app.*draftmux-ui' "$tmp/stderr"

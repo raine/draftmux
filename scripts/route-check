@@ -20,8 +20,8 @@ has_alias() {
   [[ -n $host && $host != "$1" ]]
 }
 
-if [[ ! ${RROUTE_HOST+x} ]] && has_alias gasm-remote; then
-  export RROUTE_HOST=gasm-remote
+if [[ ! ${RROUTE_HOST+x} ]] && has_alias cachy-remote; then
+  export RROUTE_HOST=cachy-remote
 fi
 if [[ -n ${RROUTE_HOST:-} && ! ${RROUTE_WAKE_RELAY+x} ]] && has_alias wake-relay; then
   export RROUTE_WAKE_RELAY=wake-relay
