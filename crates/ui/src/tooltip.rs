@@ -1,8 +1,9 @@
 //! Hover labels for icon-only buttons, shown after gpui's hover delay.
 
+use crate::theme::ui;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyView, App, Context, SharedString, Window, div, ease_out_quint, prelude::*, px};
+use gpui::{AnyView, App, Context, SharedString, Window, div, ease_out_quint, prelude::*};
 
 use crate::shadow;
 use crate::theme::{self, hex};
@@ -35,8 +36,8 @@ impl Render for Tooltip {
         }
         // gpui places the tooltip at the pointer; the margin clears the cursor.
         div()
-            .pl(px(8.))
-            .pt(px(16.))
+            .pl(ui(8.))
+            .pt(ui(16.))
             .when(fade < 1., |tooltip| tooltip.opacity(ease_out_quint()(fade)))
             .child(card(self.text.clone(), cx))
     }
@@ -53,14 +54,14 @@ pub fn card(text: SharedString, cx: &App) -> gpui::Div {
     let palette = theme::palette(cx);
     let wrap = text.chars().count() > WRAP_CHARS;
     div()
-        .px(px(7.))
-        .py(px(3.))
-        .rounded(px(5.))
+        .px(ui(7.))
+        .py(ui(3.))
+        .rounded(ui(5.))
         .bg(palette.menu)
         .text_color(palette.text)
-        .text_size(px(12.))
-        .line_height(px(15.))
-        .when(wrap, |card| card.w(px(WRAP_WIDTH)))
+        .text_size(ui(12.))
+        .line_height(ui(15.))
+        .when(wrap, |card| card.w(ui(WRAP_WIDTH)))
         .when(!wrap, |card| card.whitespace_nowrap())
         .shadow(vec![
             shadow(hex(0x00000033), 0., 0., 0.5),

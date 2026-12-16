@@ -263,8 +263,15 @@ automatically.
 ## Configuration
 
 Settings opens with `⌘,` and saves plain JSON to `~/.config/draftmux`, which you
-can also edit by hand. Changes apply without a restart. To add your own
-selection actions:
+can also edit by hand. Changes apply without a restart.
+
+**Settings → General → UI scale** adjusts menus, buttons and other controls
+independently of draft text zoom. **System** follows the desktop text scale
+on Wayland when the desktop portal provides it. Otherwise it uses 100%.
+Choose a percentage to override it on any platform, or set `"ui_scale": 125`
+in `settings.json` for 125%. Remove the key to follow the system again.
+
+To add your own selection actions:
 
 ```json
 "selection_actions": [

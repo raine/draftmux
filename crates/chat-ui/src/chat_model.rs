@@ -9,6 +9,7 @@
 //! switch shows the state the agent reports after it. The model a run
 //! reported using ([`State::running`]) is shown beside the one chosen.
 
+use draftmux_ui::theme::ui;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -429,7 +430,7 @@ impl Render for ChatModel {
             .items_center()
             .gap_2()
             .min_w_0()
-            .text_size(px(11.))
+            .text_size(ui(11.))
             .text_color(palette.muted)
             .child(
                 div()
@@ -466,7 +467,7 @@ impl Render for ChatModel {
                 let levels = self.levels.as_deref();
                 let changeable = self.terms.changeable(levels);
                 let tooltip = self.terms.thinking_tooltip(state, levels, &thinking);
-                row.child(div().flex_none().ml(px(-4.)).mr(px(-6.)).child("·"))
+                row.child(div().flex_none().ml(ui(-4.)).mr(ui(-6.)).child("·"))
                     .child(
                         div()
                             .id("chat-thinking")
@@ -474,10 +475,10 @@ impl Render for ChatModel {
                             .flex_none()
                             .flex()
                             .items_center()
-                            .gap(px(3.))
-                            .h(px(18.))
-                            .px(px(4.))
-                            .rounded(px(5.))
+                            .gap(ui(3.))
+                            .h(ui(18.))
+                            .px(ui(4.))
+                            .rounded(ui(5.))
                             .when(!menu_open, |button| {
                                 button.tooltip(draftmux_ui::tooltip::text(tooltip))
                             })
@@ -489,7 +490,7 @@ impl Render for ChatModel {
                                     .child(
                                         svg()
                                             .path(CHEVRON_ICON)
-                                            .size(px(8.))
+                                            .size(ui(8.))
                                             .text_color(palette.muted)
                                             .with_transformation(Transformation::rotate(
                                                 percentage(0.75),

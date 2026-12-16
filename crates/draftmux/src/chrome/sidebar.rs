@@ -1,5 +1,6 @@
 //! The drafts list, its Archived section and the toast.
 
+use draftmux_ui::theme::ui;
 use std::time::Duration;
 
 use std::cell::RefCell;
@@ -213,14 +214,14 @@ impl Chrome {
             .flex_col()
             .child(
                 div()
-                    .h(px(30.))
+                    .h(ui(30.))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .pl(px(16.))
-                    .pr(px(10.))
-                    .text_size(px(11.))
+                    .pl(ui(16.))
+                    .pr(ui(10.))
+                    .text_size(ui(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.faint)
                     .child("Drafts")
@@ -246,7 +247,7 @@ impl Chrome {
                                 this.archive_sidebar_selection(window, cx);
                             }))
                             .size_full()
-                            .px(px(8.))
+                            .px(ui(8.))
                             .flex()
                             .flex_col()
                             .overflow_y_scroll()
@@ -255,11 +256,11 @@ impl Chrome {
                             // Keeps the Archived section at the bottom of a
                             // short list.
                             .when_some(archived, |list, archived| {
-                                list.child(div().flex_1().min_h(px(8.))).child(archived)
+                                list.child(div().flex_1().min_h(ui(8.))).child(archived)
                             })
                             // A spacer avoids making an empty list scrollable
                             // with vertical padding on the scroll container.
-                            .when(listed, |list| list.child(div().h(px(11.)).flex_none())),
+                            .when(listed, |list| list.child(div().h(ui(11.)).flex_none())),
                     )
                     .child(scrollbar(Source::Handle(self.sidebar_scroll.clone()), bar)),
             )
@@ -356,11 +357,11 @@ impl Chrome {
             div()
                 .id("archived-more")
                 .flex_none()
-                .mt(px(2.))
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(px(6.))
-                .text_size(px(12.))
+                .mt(ui(2.))
+                .px(ui(8.))
+                .py(ui(4.))
+                .rounded(ui(6.))
+                .text_size(ui(12.))
                 .text_color(palette.muted)
                 .hover(|style| style.text_color(palette.text))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -376,18 +377,18 @@ impl Chrome {
         let chevron = svg()
             .flex_none()
             .path(CHEVRON_ICON)
-            .size(px(10.))
+            .size(ui(10.))
             .text_color(palette.faint);
         let header = div()
             .id("archived-header")
             .flex_none()
-            .h(px(30.))
+            .h(ui(30.))
             .flex()
             .items_center()
-            .gap(px(4.))
-            .px(px(8.))
-            .rounded(px(6.))
-            .text_size(px(11.))
+            .gap(ui(4.))
+            .px(ui(8.))
+            .rounded(ui(6.))
+            .text_size(ui(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(palette.faint)
             .hover(|style| style.text_color(palette.muted))
@@ -471,10 +472,10 @@ impl Chrome {
             .relative()
             .flex_none()
             .flex()
-            .gap(px(8.))
-            .px(px(8.))
-            .py(px(7.))
-            .rounded(px(6.))
+            .gap(ui(8.))
+            .px(ui(8.))
+            .py(ui(7.))
+            .rounded(ui(6.))
             .when(selected, |row| row.bg(palette.selected_row))
             // As in Finder and Mail, the right-clicked row gets a ring
             // without being selected. An overlay, since a shadow would
@@ -484,7 +485,7 @@ impl Chrome {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(6.))
+                        .rounded(ui(6.))
                         .border_2()
                         .border_color(palette.accent),
                 )
@@ -529,8 +530,8 @@ impl Chrome {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.))
-                                    .line_height(px(18.))
+                                    .text_size(ui(13.))
+                                    .line_height(ui(18.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(markup::replace_shortcodes(&row.title)),
                             )
@@ -540,10 +541,10 @@ impl Chrome {
                             .child(
                                 div()
                                     .flex_none()
-                                    .min_w(px(20.))
+                                    .min_w(ui(20.))
                                     .flex()
                                     .justify_end()
-                                    .text_size(px(11.))
+                                    .text_size(ui(11.))
                                     .text_color(palette.faint)
                                     .group_hover(group.clone(), |style| style.opacity(0.))
                                     .child(relative_time(row.draft.meta.updated_at, now)),
@@ -553,7 +554,7 @@ impl Chrome {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(ui(6.))
                             // The sample's directory is just where it was
                             // created, not a project it came from.
                             .map(|line| {
@@ -564,7 +565,7 @@ impl Chrome {
                                         div()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(12.))
+                                            .text_size(ui(12.))
                                             .text_color(palette.muted)
                                             .child(markup::replace_shortcodes(&tilde(
                                                 &row.draft.meta.cwd,
@@ -584,11 +585,11 @@ impl Chrome {
                     .absolute()
                     .top(px(5.))
                     .right(px(6.))
-                    .size(px(22.))
+                    .size(ui(22.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(5.))
+                    .rounded(ui(5.))
                     .opacity(0.)
                     .group_hover(group, |style| style.opacity(1.))
                     // Translucent, so it darkens whatever the row shows.
@@ -603,7 +604,7 @@ impl Chrome {
                             this.archive(&id, window, cx);
                         }
                     }))
-                    .child(svg().path(icon).size(px(14.)).text_color(palette.muted)),
+                    .child(svg().path(icon).size(ui(14.)).text_color(palette.muted)),
             )
     }
 
@@ -894,18 +895,18 @@ impl Chrome {
             .id("toast")
             .occlude()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.toast_hovered(*hovered, cx)))
-            .max_w(px(440.))
+            .max_w(ui(440.))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .py(px(8.))
-            .pl(px(11.))
+            .gap(ui(8.))
+            .py(ui(8.))
+            .pl(ui(11.))
             .pr(px(if toast.undo.is_some() { 6. } else { 14. }))
-            .rounded(px(10.))
+            .rounded(ui(10.))
             .bg(palette.toast)
             .text_color(palette.text)
-            .text_size(px(13.))
-            .line_height(px(18.))
+            .text_size(ui(13.))
+            .line_height(ui(18.))
             .shadow(vec![
                 shadow(palette.toast_ring, 0., 0., 0.5),
                 shadow(palette.toast_drop, 8., 24., 0.),
@@ -913,7 +914,7 @@ impl Chrome {
             .child(
                 svg()
                     .flex_none()
-                    .size(px(16.))
+                    .size(ui(16.))
                     .path(icon)
                     .text_color(icon_color),
             )
@@ -934,10 +935,10 @@ impl Chrome {
                 div()
                     .id("toast-undo")
                     .flex_none()
-                    .ml(px(4.))
-                    .px(px(8.))
-                    .py(px(2.))
-                    .rounded(px(6.))
+                    .ml(ui(4.))
+                    .px(ui(8.))
+                    .py(ui(2.))
+                    .rounded(ui(6.))
                     .text_color(palette.accent)
                     .font_weight(FontWeight::MEDIUM)
                     .hover(|style| style.bg(palette.hover))
@@ -990,13 +991,13 @@ impl Chrome {
 fn sample_badge(palette: &theme::Palette) -> impl IntoElement {
     div()
         .flex_none()
-        .px(px(5.))
+        .px(ui(5.))
         .py(px(1.))
-        .rounded(px(4.))
+        .rounded(ui(4.))
         .bg(palette.accent_soft)
         .text_color(palette.accent)
-        .text_size(px(10.))
-        .line_height(px(13.))
+        .text_size(ui(10.))
+        .line_height(ui(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .child("Sample")
 }
@@ -1006,11 +1007,11 @@ fn new_draft_button(palette: &theme::Palette, cx: &mut Context<Chrome>) -> impl 
     div()
         .id("new-draft")
         .group("new-draft")
-        .size(px(20.))
+        .size(ui(20.))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
+        .rounded(ui(5.))
         .hover(|style| style.bg(palette.hover))
         .active(|style| style.opacity(0.8))
         .tooltip(draftmux_ui::tooltip::text(editor::by_platform!(
@@ -1022,22 +1023,22 @@ fn new_draft_button(palette: &theme::Palette, cx: &mut Context<Chrome>) -> impl 
         .child(
             svg()
                 .path(PLUS_ICON)
-                .size(px(14.))
+                .size(ui(14.))
                 .text_color(palette.faint)
                 .group_hover("new-draft", |style| style.text_color(palette.muted)),
         )
 }
 
 fn help_button(palette: &theme::Palette) -> gpui::Div {
-    div().flex_none().px(px(8.)).pt(px(4.)).pb(px(8.)).child(
+    div().flex_none().px(ui(8.)).pt(ui(4.)).pb(ui(8.)).child(
         div()
             .id("open-help")
             .group("open-help")
-            .size(px(24.))
+            .size(ui(24.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
+            .rounded(ui(6.))
             .hover(|style| style.bg(palette.hover))
             .active(|style| style.opacity(0.8))
             .tooltip(draftmux_ui::tooltip::text(editor::by_platform!(
@@ -1049,7 +1050,7 @@ fn help_button(palette: &theme::Palette) -> gpui::Div {
             .child(
                 svg()
                     .path(HELP_ICON)
-                    .size(px(16.))
+                    .size(ui(16.))
                     .text_color(palette.faint)
                     .group_hover("open-help", |style| style.text_color(palette.muted)),
             ),

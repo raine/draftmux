@@ -1,5 +1,6 @@
 //! App identity and project links in a single reusable secondary window.
 
+use draftmux_ui::theme::ui;
 use gpui::{
     App, Context, FocusHandle, FontWeight, Global, KeyBinding, TitlebarOptions, Window,
     WindowBounds, WindowHandle, WindowOptions, actions, div, img, prelude::*, px, size,
@@ -28,12 +29,18 @@ pub fn open(cx: &mut App) {
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(360.), px(340.)), cx)),
+        window_bounds: Some(WindowBounds::centered(
+            None,
+            size(
+                px(360.) * theme::get(cx).ui_scale,
+                px(340.) * theme::get(cx).ui_scale,
+            ),
+            cx,
+        )),
         titlebar: Some(TitlebarOptions {
             title: Some("About Draftmux".into()),
             ..Default::default()
         }),
-        is_resizable: false,
         is_minimizable: false,
         ..Default::default()
     };
@@ -55,6 +62,7 @@ struct AboutWindow {
 
 impl Render for AboutWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        theme::size_window(window, cx);
         theme::sync_window(window, cx);
         let c = theme::palette(cx);
         let content = div()
@@ -62,19 +70,21 @@ impl Render for AboutWindow {
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .gap(px(10.))
+            .id("about-content")
+            .overflow_y_scroll()
+            .py(ui(24.))
+            .gap(ui(10.))
             .bg(c.pane)
             .text_color(c.text)
             .font_family(editor::platform::ui_font())
-            .text_size(px(13.))
+            .text_size(ui(13.))
             .key_context("About")
             .track_focus(&self.focus)
             .on_action(|_: &CloseAbout, window, _| window.remove_window())
-            .child(img(APP_ICON).size(px(88.)))
+            .child(img(APP_ICON).size(ui(88.)))
             .child(
                 div()
-                    .text_size(px(24.))
+                    .text_size(ui(24.))
                     .font_weight(FontWeight::BOLD)
                     .child("Draftmux"),
             )
@@ -89,7 +99,7 @@ impl Render for AboutWindow {
                     .child("Polish the text your coding agent writes."),
             )
             .child(
-                div().flex().gap(px(16.)).mt(px(6.)).children(
+                div().flex().gap(ui(16.)).mt(ui(6.)).children(
                     [
                         ("website", "Website", "https://draftmux.raine.dev/"),
                         ("github", "GitHub", "https://github.com/raine/draftmux"),
@@ -112,8 +122,8 @@ impl Render for AboutWindow {
             )
             .child(
                 div()
-                    .mt(px(6.))
-                    .text_size(px(11.))
+                    .mt(ui(6.))
+                    .text_size(ui(11.))
                     .text_color(c.muted)
                     .child("© 2026 Raine Virta"),
             );

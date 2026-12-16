@@ -40,6 +40,15 @@ pub fn init(config_dir: PathBuf, cx: &mut App) {
     cx.set_global(GlobalSettings(entity));
 }
 
+pub fn bind_ui_scale(cx: &mut App) {
+    let entity = AppSettings::global(cx);
+    draftmux_ui::theme::set_ui_scale(entity.read(cx).settings.ui_scale, cx);
+    cx.observe(&entity, |settings, cx| {
+        draftmux_ui::theme::set_ui_scale(settings.read(cx).settings.ui_scale, cx);
+    })
+    .detach();
+}
+
 impl AppSettings {
     pub fn global(cx: &App) -> Entity<Self> {
         cx.global::<GlobalSettings>().0.clone()
@@ -122,6 +131,30 @@ impl AppSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn ui_scale_tracks_settings_without_changing_text_zoom(cx: &mut gpui::TestAppContext) {
+        use draftmux_ui::theme;
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            theme::init(cx);
+            init(dir.path().to_owned(), cx);
+            bind_ui_scale(cx);
+            theme::set_zoom(1.2, cx);
+            AppSettings::global(cx)
+                .update(cx, |app, cx| app.update(|s| s.ui_scale = Some(150), cx));
+        });
+        cx.update(|cx| {
+            assert_eq!(theme::get(cx).ui_scale, 1.5);
+            assert_eq!(theme::get(cx).zoom, 1.2);
+            assert_eq!(Settings::load(dir.path()).unwrap().ui_scale, Some(150));
+            AppSettings::global(cx).update(cx, |app, cx| app.update(|s| s.ui_scale = None, cx));
+        });
+        cx.update(|cx| {
+            assert_eq!(theme::get(cx).ui_scale, cx.text_scale_factor());
+            assert_eq!(Settings::load(dir.path()).unwrap().ui_scale, None);
+        });
+    }
 
     fn alternatives(n: usize) -> impl FnOnce(&mut Settings) {
         move |settings| settings.alternatives = Some(n)

@@ -159,6 +159,7 @@ fn run_app() -> Result<()> {
         shell_env::init(cx);
         profiles::init(data_dir, &config_dir, cx);
         app_settings::init(config_dir, cx);
+        app_settings::bind_ui_scale(cx);
         editor::init(cx);
         markup_view::init(cx);
         images::init(cx);
@@ -215,7 +216,7 @@ fn run_app() -> Result<()> {
         ]);
 
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(1280.), px(800.)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(800.)), cx)),
             window_min_size: Some(size(px(900.), px(500.))),
             titlebar: Some(TitlebarOptions {
                 title: Some(SharedString::new_static("Draftmux")),

@@ -1,5 +1,6 @@
 //! AppKit-style pop-up and context menus, drawn in the window.
 
+use crate::theme::ui;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -85,9 +86,10 @@ fn row_height<A>(item: &MenuItem<A>) -> f32 {
     }
 }
 
-fn popup_geometry(checked_top: f32, window_height: f32) -> (f32, f32, f32) {
-    let height = (window_height - 16.).clamp(30., 308.);
-    let visible_top = checked_top.min(height - 30.);
+fn popup_geometry(checked_top: f32, window_height: f32, scale: f32) -> (f32, f32, f32) {
+    let height = (window_height - 16.).clamp(30. * scale, 308. * scale);
+    let checked_top = checked_top * scale;
+    let visible_top = checked_top.min(height - 30. * scale);
     (height, visible_top, checked_top - visible_top)
 }
 
@@ -141,6 +143,7 @@ impl<A: Clone + 'static> RenderOnce for MenuPanel<A> {
             .items
             .iter()
             .position(|item| item.checked && item.enabled && item.action.is_some());
+        let scale = f32::from(window.rem_size()) / 16.;
         let checked_top: f32 = self
             .items
             .iter()
@@ -148,7 +151,7 @@ impl<A: Clone + 'static> RenderOnce for MenuPanel<A> {
             .map(row_height)
             .sum();
         let (height, visible_top, scroll_offset) =
-            popup_geometry(checked_top, window.viewport_size().height.into());
+            popup_geometry(checked_top, window.viewport_size().height.into(), scale);
         let initialize = |window: &mut Window, cx: &mut gpui::Context<MenuState>| {
             let previous = window.focused(cx);
             let focus = cx.focus_handle();
@@ -204,15 +207,15 @@ impl<A: Clone + 'static> RenderOnce for MenuPanel<A> {
             .occlude()
             .flex()
             .flex_col()
-            .min_w(px(180.))
-            .max_w(px(360.))
+            .min_w(ui(180.))
+            .max_w(ui(360.))
             .max_h(px(height))
             .overflow_y_scroll()
             .track_scroll(&state.read(cx).scroll)
-            .p(px(4.))
-            .rounded(px(7.))
-            .text_size(px(13.))
-            .line_height(px(16.))
+            .p(ui(4.))
+            .rounded(ui(7.))
+            .text_size(ui(13.))
+            .line_height(ui(16.))
             .bg(c.menu)
             .shadow(vec![
                 shadow(hex(0x00000033), 0., 0., 0.5),
@@ -250,10 +253,10 @@ impl<A: Clone + 'static> RenderOnce for MenuPanel<A> {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .h(px(22.))
-                    .pl(px(20.))
-                    .pr(px(10.))
-                    .text_size(px(11.))
+                    .h(ui(22.))
+                    .pl(ui(20.))
+                    .pr(ui(10.))
+                    .text_size(ui(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.faint)
                     .child(item.label.clone())
@@ -261,9 +264,9 @@ impl<A: Clone + 'static> RenderOnce for MenuPanel<A> {
                 None => div()
                     .id(("menu-separator", ix))
                     .flex_none()
-                    .h(px(8.5))
-                    .px(px(8.))
-                    .py(px(4.))
+                    .h(ui(8.5))
+                    .px(ui(8.))
+                    .py(ui(4.))
                     .child(div().h(px(0.5)).bg(c.menu_line))
                     .on_mouse_move({
                         let state = state.clone();
@@ -283,12 +286,13 @@ impl<A: Clone + 'static> RenderOnce for MenuPanel<A> {
                     let enabled = item.enabled;
                     div()
                         .id(("menu-item", ix))
+                        .debug_selector(|| format!("menu-item-{ix}"))
                         .flex_none()
                         .flex()
                         .items_center()
-                        .h(px(22.))
-                        .pr(px(10.))
-                        .rounded(px(4.))
+                        .h(ui(22.))
+                        .pr(ui(10.))
+                        .rounded(ui(4.))
                         .text_color(if enabled { c.text } else { c.faint })
                         .when(enabled, |row| row.active(|style| style.opacity(0.8)))
                         .when(selected == Some(ix), |row| {
@@ -296,19 +300,19 @@ impl<A: Clone + 'static> RenderOnce for MenuPanel<A> {
                         })
                         .child(
                             div()
-                                .w(px(20.))
+                                .w(ui(20.))
                                 .flex_none()
                                 .text_center()
                                 .child(if item.checked { "✓" } else { "" }),
                         )
                         .children(item.icon.clone().map(|(path, size)| {
                             div()
-                                .w(px(16.))
-                                .mr(px(6.))
+                                .w(ui(16.))
+                                .mr(ui(6.))
                                 .flex_none()
                                 .flex()
                                 .justify_center()
-                                .child(svg().path(path).size(px(size)).text_color(
+                                .child(svg().path(path).size(ui(size)).text_color(
                                     if selected == Some(ix) {
                                         c.on_accent
                                     } else if enabled {
@@ -323,7 +327,7 @@ impl<A: Clone + 'static> RenderOnce for MenuPanel<A> {
                             div()
                                 .flex_none()
                                 .ml_auto()
-                                .pl(px(18.))
+                                .pl(ui(18.))
                                 .text_color(if selected == Some(ix) {
                                     c.on_accent_muted
                                 } else {
@@ -357,7 +361,7 @@ impl<A: Clone + 'static> RenderOnce for MenuPanel<A> {
         }
         if self.popup {
             anchored()
-                .offset(point(px(0.), px(-4. - visible_top)))
+                .offset(point(px(0.), px(-4. * scale - visible_top)))
                 .snap_to_window_with_margin(px(8.))
                 .child(panel)
                 .into_any_element()
@@ -374,13 +378,54 @@ mod tests {
     #[test]
     fn popup_keeps_checked_row_visible_and_aligned() {
         for (top, window_height) in [(0., 600.), (44., 600.), (880., 600.), (880., 120.)] {
-            let (height, visible_top, scroll) = popup_geometry(top, window_height);
+            let (height, visible_top, scroll) = popup_geometry(top, window_height, 1.);
             assert!(height <= window_height - 16.);
             assert!(visible_top + 22. <= height - 8.);
             assert_eq!(top - scroll, visible_top);
             assert!(scroll >= 0.);
         }
-        assert_eq!(popup_geometry(44., 600.), (308., 44., 0.));
+        assert_eq!(popup_geometry(44., 600., 1.5), (462., 66., 0.));
+        assert_eq!(popup_geometry(220., 180., 2.), (164., 104., 336.));
+        assert_eq!(popup_geometry(44., 600., 1.), (308., 44., 0.));
+    }
+
+    #[gpui::test]
+    fn menu_rows_track_interface_scale_and_ignore_text_zoom(cx: &mut gpui::TestAppContext) {
+        use crate::theme;
+        use gpui::{Context, IntoElement, Render, Window, px};
+        struct Menu;
+        impl Render for Menu {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                theme::size_window(window, cx);
+                super::menu_panel(
+                    theme::palette(cx),
+                    &[super::MenuItem {
+                        label: "Copy".into(),
+                        action: Some(()),
+                        enabled: true,
+                        checked: false,
+                        detail: None,
+                        heading: false,
+                        icon: None,
+                    }],
+                    |_, _, _| {},
+                    |_, _| {},
+                )
+            }
+        }
+        cx.update(theme::init);
+        let (_, cx) = cx.add_window_view(|_, _| Menu);
+        for (percent, height) in [(100, 22.), (150, 33.), (200, 44.), (100, 22.)] {
+            cx.update(|_, cx| {
+                theme::set_zoom(1.4, cx);
+                theme::set_ui_scale(Some(percent), cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                cx.debug_bounds("menu-item-0").unwrap().size.height,
+                px(height)
+            );
+        }
     }
 
     #[test]

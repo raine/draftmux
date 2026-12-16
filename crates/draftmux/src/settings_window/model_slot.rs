@@ -5,6 +5,7 @@
 //! variant; Claude Code offers its `--model` aliases in the row's menu.
 
 use super::*;
+use draftmux_ui::theme::ui;
 
 /// Which of an agent's two models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -428,7 +429,7 @@ impl SettingsWindow {
             {
                 notes.push(
                     div()
-                        .mt(px(2.))
+                        .mt(ui(2.))
                         .child(source_tag(c, "Keeps the prompt cache", true))
                         .into_any_element(),
                 );
@@ -472,11 +473,11 @@ impl SettingsWindow {
                         self.popup(field, value, !set && inherited.is_some(), Some(96.), cx)
                     }
                     None => div()
-                        .w(px(96.))
-                        .h(px(22.))
+                        .w(ui(96.))
+                        .h(ui(22.))
                         .flex()
                         .items_center()
-                        .px(px(8.))
+                        .px(ui(8.))
                         .text_color(c.faint)
                         .child("—")
                         .into_any_element(),
@@ -484,7 +485,7 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(ui(6.))
                     .child(menu)
                     .child(secondary)
                     .into_any_element()

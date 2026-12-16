@@ -1,5 +1,6 @@
 //! The in-process Markdown Format action and wrap menu.
 
+use draftmux_ui::theme::ui;
 pub use markup::format::{WRAP_WIDTH, Wrap};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -187,10 +188,10 @@ impl Render for Formatter {
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(12.))
+            .text_size(ui(12.))
             .children(self.message.clone().map(|message| {
                 div()
-                    .max_w(px(360.))
+                    .max_w(ui(360.))
                     .truncate()
                     .text_color(palette.muted)
                     .child(message.clone())
@@ -250,7 +251,7 @@ impl Formatter {
             .child(
                 svg()
                     .path(CHEVRON_ICON)
-                    .size(px(10.))
+                    .size(ui(10.))
                     .text_color(palette.muted)
                     .with_transformation(Transformation::rotate(percentage(0.25))),
             )

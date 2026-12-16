@@ -11,6 +11,7 @@
 
 pub(crate) mod images;
 
+use draftmux_ui::theme::ui;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -1151,7 +1152,7 @@ impl Chat {
             .map(|start| start.elapsed().as_secs_f32() / ENTRANCE.as_secs_f32())
             .filter(|progress| *progress < 1.);
         div()
-            .px(px(14.))
+            .px(ui(14.))
             .pt(if stacked {
                 px(0. * zoom)
             } else {
@@ -1397,12 +1398,12 @@ impl Chat {
         let current = agent;
         let detail = id.and_then(|id| self.host.header_detail(id, cx));
         div()
-            .h(px(32.))
+            .h(ui(32.))
             .flex_none()
             .flex()
             .items_center()
-            .px(px(14.))
-            .gap(px(7.))
+            .px(ui(14.))
+            .gap(ui(7.))
             .overflow_hidden()
             .border_b_1()
             .border_color(palette.hairline)
@@ -1412,7 +1413,7 @@ impl Chat {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(7.))
+                    .gap(ui(7.))
                     .child(
                         svg()
                             .path(agent.icon)
@@ -1422,7 +1423,7 @@ impl Chat {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(ui(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(palette.muted)
                             .child(agent.title),
@@ -1434,19 +1435,19 @@ impl Chat {
                             .child(
                                 svg()
                                     .path(CHEVRON_ICON)
-                                    .size(px(8.))
-                                    .ml(px(-3.))
+                                    .size(ui(8.))
+                                    .ml(ui(-3.))
                                     .flex_none()
                                     .text_color(palette.muted)
                                     .when(busy, |chevron| chevron.opacity(0.5))
                                     .with_transformation(Transformation::rotate(percentage(0.25))),
                             )
                             .relative()
-                            .ml(px(-4.))
-                            .mr(px(-4.))
-                            .px(px(4.))
-                            .h(px(22.))
-                            .rounded(px(5.))
+                            .ml(ui(-4.))
+                            .mr(ui(-4.))
+                            .px(ui(4.))
+                            .h(ui(22.))
+                            .rounded(ui(5.))
                             .when(!menu_open, |agent| {
                                 agent.tooltip(draftmux_ui::tooltip::text(if busy {
                                     "Can't switch agents while the agent is working".into()
@@ -1483,8 +1484,8 @@ impl Chat {
                     div()
                         .id("agent-detail")
                         .min_w_0()
-                        .text_size(px(11.))
-                        .line_height(px(16.))
+                        .text_size(ui(11.))
+                        .line_height(ui(16.))
                         .text_color(palette.muted)
                         .text_ellipsis()
                         .tooltip(draftmux_ui::tooltip::text(path))
@@ -1514,10 +1515,10 @@ impl Chat {
             .flex_none()
             .flex()
             .items_center()
-            .h(px(20.))
-            .px(px(6.))
-            .rounded(px(5.))
-            .text_size(px(11.))
+            .h(ui(20.))
+            .px(ui(6.))
+            .rounded(ui(5.))
+            .text_size(ui(11.))
             .text_color(palette.muted)
             .cursor_pointer()
             .hover(|style| style.bg(palette.hover))
@@ -1581,18 +1582,18 @@ impl Chat {
         div()
             .id("context-popover")
             .occlude()
-            .w(px(260.))
+            .w(ui(260.))
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .p(px(12.))
+            .gap(ui(8.))
+            .p(ui(12.))
             .bg(palette.menu)
-            .rounded(px(8.))
+            .rounded(ui(8.))
             .border_1()
             .border_color(palette.hairline)
             .shadow_lg()
-            .text_size(px(12.))
-            .line_height(px(17.))
+            .text_size(ui(12.))
+            .line_height(ui(17.))
             .text_color(palette.muted)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -1608,11 +1609,11 @@ impl Chat {
                 div().flex().justify_end().child(
                     div()
                         .id("compact")
-                        .h(px(24.))
-                        .px(px(10.))
+                        .h(ui(24.))
+                        .px(ui(10.))
                         .flex()
                         .items_center()
-                        .rounded(px(6.))
+                        .rounded(ui(6.))
                         .text_color(palette.on_accent)
                         .bg(palette.accent)
                         .child(button_label)
@@ -1662,7 +1663,7 @@ impl Chat {
         // size.
         let zoom = theme::get(cx).zoom;
         let style = theme::zoom_editor(composer_style(&palette), zoom);
-        div().flex_none().px(px(12.)).pt(px(8.)).pb(px(12.)).child(
+        div().flex_none().px(ui(12.)).pt(ui(8.)).pb(ui(12.)).child(
             div()
                 .key_context(KEY_CONTEXT)
                 .on_action(cx.listener(|this, _: &Send, _, cx| this.send(cx)))
@@ -1697,10 +1698,10 @@ impl Chat {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .pl(px(11.))
-                        .pr(px(6.))
-                        .pb(px(6.))
-                        .text_size(px(11.))
+                        .pl(ui(11.))
+                        .pr(ui(6.))
+                        .pb(ui(6.))
+                        .text_size(ui(11.))
                         .text_color(palette.faint)
                         .child(div().flex_1().min_w_0().overflow_hidden().children(model))
                         .children(chip)
@@ -1708,15 +1709,15 @@ impl Chat {
                             footer.child(
                                 div()
                                     .id("attach-images")
-                                    .size(px(26.))
+                                    .size(ui(26.))
                                     .flex_none()
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(7.))
+                                    .rounded(ui(7.))
                                     .hover(move |style| style.bg(palette.control_hover))
                                     .tooltip(draftmux_ui::tooltip::text("Attach images"))
-                                    .text_size(px(18.))
+                                    .text_size(ui(18.))
                                     .child("+")
                                     .on_click(cx.listener(|chat, _, window, cx| {
                                         chat.focus_handle(cx).focus(window, cx);
@@ -1727,12 +1728,12 @@ impl Chat {
                         .child(
                             div()
                                 .id("send")
-                                .size(px(26.))
+                                .size(ui(26.))
                                 .flex_none()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(7.))
+                                .rounded(ui(7.))
                                 .text_color(palette.on_accent)
                                 .when(busy || can_send, |button| {
                                     let hovered = state
@@ -1754,9 +1755,9 @@ impl Chat {
                                     Animation::new(SEND_FADE).with_easing(ease_out_quint()),
                                     move |button, delta| {
                                         let icon = if state == SendState::Busy {
-                                            svg().path(STOP_ICON).size(px(10.))
+                                            svg().path(STOP_ICON).size(ui(10.))
                                         } else {
-                                            svg().path(SEND_ICON).size(px(14.))
+                                            svg().path(SEND_ICON).size(ui(14.))
                                         };
                                         // The icon fades in only when it changes.
                                         let swapped =
@@ -1829,7 +1830,7 @@ impl Render for Chat {
                                             .id("jump-to-latest")
                                             .absolute()
                                             .right(px(20.))
-                                            .size(px(30.))
+                                            .size(ui(30.))
                                             .rounded_full()
                                             .bg(palette.card)
                                             .text_color(palette.text)
@@ -1848,7 +1849,7 @@ impl Render for Chat {
                                             .child(
                                                 svg()
                                                     .path(SEND_ICON)
-                                                    .size(px(16.))
+                                                    .size(ui(16.))
                                                     .text_color(palette.text)
                                                     .with_transformation(Transformation::rotate(
                                                         percentage(0.5),
@@ -1876,9 +1877,9 @@ impl Render for Chat {
                     )
                     .children(unavailable.map(|err| {
                         div()
-                            .px(px(14.))
-                            .pb(px(4.))
-                            .text_size(px(12.))
+                            .px(ui(14.))
+                            .pb(ui(4.))
+                            .text_size(ui(12.))
                             .text_color(palette.danger)
                             .child(err)
                     }))
@@ -1972,19 +1973,19 @@ pub fn close_button(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .size(px(18.))
+        .size(ui(18.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(ui(4.))
         .hover(|style| style.bg(palette.control_hover))
         .active(|style| style.opacity(0.8))
         .tooltip(draftmux_ui::tooltip::text(tooltip))
         .child(
             svg()
                 .path(CLOSE_ICON)
-                .size(px(10.))
+                .size(ui(10.))
                 .text_color(palette.muted),
         )
 }
@@ -2074,7 +2075,7 @@ fn activity_row(session: &Session, palette: &Palette, zoom: f32) -> AnyElement {
     let row = div()
         .pt(px(10. * zoom))
         .pb(px(10. * zoom))
-        .px(px(16.))
+        .px(ui(16.))
         .text_size(px(13. * zoom))
         .line_height(px(19.5 * zoom))
         // Highlight blending preserves the base alpha. Resolve the muted

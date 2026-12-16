@@ -1,6 +1,7 @@
 //! The General page: profiles, updates and other app-wide settings.
 
 use super::*;
+use draftmux_ui::theme::ui;
 
 impl SettingsWindow {
     pub(super) fn general_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -33,7 +34,7 @@ impl SettingsWindow {
                 row(
                     div()
                         .flex()
-                        .gap(px(8.))
+                        .gap(ui(8.))
                         .items_center()
                         .child(entry.profile.name.clone())
                         .child(
@@ -77,10 +78,10 @@ impl SettingsWindow {
                 name.to_owned(),
                 vec![match path {
                     Some(path) => div()
-                        .mt(px(2.))
+                        .mt(ui(2.))
                         .flex()
-                        .gap(px(4.))
-                        .text_size(px(11.5))
+                        .gap(ui(4.))
+                        .text_size(ui(11.5))
                         .text_color(c.muted)
                         .child(div().text_color(c.ok).child("●"))
                         .child(mono(self.tilde(&path)))
@@ -100,6 +101,12 @@ impl SettingsWindow {
         };
         let check_updates = self.settings(cx).check_for_updates.unwrap_or(true);
         let mut page = vec![
+            group_title(c, "Appearance").into_any_element(),
+            group(c, vec![row(
+                "UI scale",
+                vec![description(c, "System follows desktop text scaling where available. Draft text zoom is separate.")],
+                self.popup(Field::UiScale, menu::ui_scale_label(self.settings(cx).ui_scale), false, Some(106.), cx),
+            ).into_any_element()]).into_any_element(),
             group_title(c, "Tools").into_any_element(),
             group(c, vec![
                 tool(
@@ -231,11 +238,11 @@ fn update_row(c: &Colors, cx: &mut Context<SettingsWindow>) -> AnyElement {
     let checked = checked_at.map(|at| checked_text(at.into(), chrono::Local::now()));
     let line = |mark: Option<AnyElement>, text: SharedString, color| {
         div()
-            .mt(px(2.))
+            .mt(ui(2.))
             .flex()
             .items_center()
-            .gap(px(5.))
-            .text_size(px(11.5))
+            .gap(ui(5.))
+            .text_size(ui(11.5))
             .text_color(color)
             .children(mark)
             .child(text)
@@ -243,7 +250,7 @@ fn update_row(c: &Colors, cx: &mut Context<SettingsWindow>) -> AnyElement {
     };
     let glyph = |glyph: &'static str, color| {
         div()
-            .text_size(px(9.))
+            .text_size(ui(9.))
             .text_color(color)
             .child(glyph)
             .into_any_element()
@@ -293,12 +300,12 @@ fn update_row(c: &Colors, cx: &mut Context<SettingsWindow>) -> AnyElement {
         update::Status::Failed(message) => (line(None, message.into(), c.danger), check_now()),
         update::Status::Ready(release) => (
             div()
-                .mt(px(2.))
+                .mt(ui(2.))
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(5.))
-                .text_size(px(11.5))
+                .gap(ui(5.))
+                .text_size(ui(11.5))
                 .text_color(c.text)
                 .child(glyph("●", c.accent))
                 .child(format!(

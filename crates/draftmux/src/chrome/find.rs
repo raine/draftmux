@@ -9,6 +9,7 @@
 //! popover doesn't follow the matches; closing the bar from its field
 //! selects the match it was at.
 
+use draftmux_ui::theme::ui;
 use std::ops::Range;
 
 use editor::{Editor, EditorEvent, EditorStyle};
@@ -71,7 +72,7 @@ pub(super) struct FindBar {
 
 impl FindBar {
     pub(super) fn new(cx: &mut Context<Chrome>) -> Self {
-        let field = theme::editor(field_style, cx);
+        let field = theme::field(field_style, cx);
         field.update(cx, |field, cx| field.set_markdown(false, cx));
         let subscription = cx.subscribe(&field, |this, _, event, cx| {
             if matches!(event, EditorEvent::Edited) {
@@ -281,7 +282,7 @@ impl Chrome {
             (None, _) => Some("No results".into()),
         };
         let found = !self.find.matches.is_empty();
-        let style = theme::zoom_editor(field_style(palette), theme::get(cx).zoom);
+        let style = theme::zoom_editor(field_style(palette), theme::get(cx).ui_scale);
         div()
             .id("find-bar")
             .key_context(KEY_CONTEXT)
@@ -293,26 +294,26 @@ impl Chrome {
             .max_w_full()
             .flex()
             .items_center()
-            .gap(px(2.))
-            .p(px(4.))
-            .rounded(px(9.))
+            .gap(ui(2.))
+            .p(ui(4.))
+            .rounded(ui(9.))
             .bg(palette.menu)
             .shadow(vec![
                 shadow(palette.toast_ring, 0., 0., 0.5),
                 shadow(palette.toast_drop, 6., 18., 0.),
             ])
-            .text_size(px(12.))
+            .text_size(ui(12.))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .mr(px(2.))
-                    .py(px(2.))
-                    .px(px(8.))
-                    .rounded(px(6.))
+                    .gap(ui(8.))
+                    .mr(ui(2.))
+                    .py(ui(2.))
+                    .px(ui(8.))
+                    .rounded(ui(6.))
                     .bg(palette.menu_field)
                     .border_1()
                     .border_color(palette.hairline)
@@ -372,7 +373,7 @@ impl Chrome {
                     .child(
                         svg()
                             .path(CLOSE_ICON)
-                            .size(px(10.))
+                            .size(ui(10.))
                             .text_color(palette.muted),
                     ),
             )
@@ -384,12 +385,12 @@ fn button(id: &'static str, enabled: bool, palette: &Palette) -> Stateful<gpui::
     let hover = palette.hover;
     div()
         .id(id)
-        .size(px(22.))
+        .size(ui(22.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
+        .rounded(ui(5.))
         .when(enabled, |button| {
             button
                 .hover(move |style| style.bg(hover))
@@ -409,7 +410,7 @@ fn step_button(
     button(id, enabled, palette).child(
         svg()
             .path(CHEVRON_ICON)
-            .size(px(10.))
+            .size(ui(10.))
             .text_color(palette.muted)
             .with_transformation(Transformation::rotate(percentage(if up {
                 0.75

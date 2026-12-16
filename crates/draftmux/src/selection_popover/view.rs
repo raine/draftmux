@@ -1,6 +1,7 @@
 //! How the popover looks: the key contexts and actions around the panes,
 //! and the panel's content for each mode.
 
+use draftmux_ui::theme::ui;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Div, ElementId, Entity, Hsla, SharedString, Stateful,
     canvas, div, ease_out_quint, font, prelude::*, px,
@@ -132,7 +133,7 @@ impl SelectionPopover {
                     // Style the measured element itself: an auto-sized wrapper
                     // with only an absolute child has no intrinsic width.
                     let mut copy = measured_content(this.clone(), popover.content(this, cx))
-                        .text_size(px(13.))
+                        .text_size(ui(13.))
                         .font_family(editor::platform::ui_font());
                     copy.style().visibility = Some(gpui::Visibility::Hidden);
                     pane.child(copy)
@@ -190,7 +191,7 @@ impl SelectionPopover {
             .shadow_lg()
             .bg(crate::platform::menu_color(palette))
             .text_color(palette.text)
-            .text_size(px(13.))
+            .text_size(ui(13.))
             .font_family(editor::platform::ui_font())
             .when(placed.is_none(), |card| card.invisible())
             .child(measured_content(this.clone(), self.content(this, cx)));
@@ -241,12 +242,12 @@ impl SelectionPopover {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .px(px(9.))
-                .py(px(5.))
+                .gap(ui(6.))
+                .px(ui(9.))
+                .py(ui(5.))
                 .whitespace_nowrap()
                 .child(tinted(
-                    gpui::svg().path(COMMENT_ICON).size(px(13.)),
+                    gpui::svg().path(COMMENT_ICON).size(ui(13.)),
                     ("comment-icon-highlight", index),
                     open.highlighted == Some(index),
                     (palette.text, palette.on_accent),
@@ -262,15 +263,15 @@ impl SelectionPopover {
             div()
                 .flex_none()
                 .w(px(1.))
-                .h(px(16.))
-                .mx(px(3.))
+                .h(ui(16.))
+                .mx(ui(3.))
                 .bg(palette.menu_line)
         };
         let content = match &open.mode {
             Mode::Actions(actions) => div()
                 .flex()
                 .items_center()
-                .gap(px(2.))
+                .gap(ui(2.))
                 .flex_nowrap()
                 .children(
                     std::iter::once(("Alternatives", Some("✦")))
@@ -282,14 +283,14 @@ impl SelectionPopover {
                                     .flex_none()
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.))
-                                    .px(px(9.))
-                                    .py(px(5.))
+                                    .gap(ui(6.))
+                                    .px(ui(9.))
+                                    .py(ui(5.))
                                     .whitespace_nowrap()
                                     .children(icon.map(|icon| {
-                                        div().text_size(px(11.)).child(icon.to_string())
+                                        div().text_size(ui(11.)).child(icon.to_string())
                                     }))
-                                    .child(div().max_w(px(140.)).truncate().child(label.to_owned()))
+                                    .child(div().max_w(ui(140.)).truncate().child(label.to_owned()))
                                     .on_click({
                                         let this = this.clone();
                                         move |_, _, cx| {
@@ -307,9 +308,9 @@ impl SelectionPopover {
                     actions.child(
                         div()
                             .flex_none()
-                            .pl(px(4.))
-                            .pr(px(7.))
-                            .text_size(px(11.))
+                            .pl(ui(4.))
+                            .pr(ui(7.))
+                            .text_size(ui(11.))
                             .text_color(palette.faint)
                             .whitespace_nowrap()
                             .child(editor::by_platform!("⌘-drag to add", "Ctrl-drag to add")),
@@ -319,13 +320,13 @@ impl SelectionPopover {
             Mode::Several(count) => div()
                 .flex()
                 .items_center()
-                .gap(px(2.))
+                .gap(ui(2.))
                 .flex_nowrap()
                 .whitespace_nowrap()
                 .child(
                     div()
-                        .px(px(9.))
-                        .py(px(5.))
+                        .px(ui(9.))
+                        .py(ui(5.))
                         .text_color(palette.muted)
                         .child(format!("{count} selections")),
                 )
@@ -346,7 +347,7 @@ impl SelectionPopover {
                 let send = format!("{} send to {agent}", editor::by_platform!("↵", "Enter"));
                 let focus = field.focus_handle(cx);
                 div()
-                    .w(COMMENT_WIDTH - PADDING * 2.)
+                    .w(ui((COMMENT_WIDTH - PADDING * 2.).into()))
                     .flex()
                     .flex_col()
                     .key_context(COMMENT_CONTEXT)
@@ -362,9 +363,9 @@ impl SelectionPopover {
                         div()
                             .flex()
                             .items_end()
-                            .gap(px(6.))
-                            .p(px(4.))
-                            .pl(px(9.))
+                            .gap(ui(6.))
+                            .p(ui(4.))
+                            .pl(ui(9.))
                             .rounded(ITEM_RADIUS)
                             .bg(palette.menu_field)
                             .border_1()
@@ -395,12 +396,12 @@ impl SelectionPopover {
                             .child(
                                 div()
                                     .id("send-comment")
-                                    .size(px(22.))
+                                    .size(ui(22.))
                                     .flex_none()
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(6.))
+                                    .rounded(ui(6.))
                                     .bg(if empty {
                                         palette.send_disabled
                                     } else {
@@ -417,7 +418,7 @@ impl SelectionPopover {
                                     .child(
                                         gpui::svg()
                                             .path(SEND_ICON)
-                                            .size(px(12.))
+                                            .size(ui(12.))
                                             .text_color(palette.on_accent),
                                     ),
                             ),
@@ -433,8 +434,8 @@ impl SelectionPopover {
                             ],
                             &palette,
                         )
-                        .mt(px(6.))
-                        .pb(px(3.)),
+                        .mt(ui(6.))
+                        .pb(ui(3.)),
                     )
                     .into_any_element()
             }
@@ -445,10 +446,10 @@ impl SelectionPopover {
                 previews: options,
                 ..
             } if !options.is_empty() => div()
-                .w(RESULTS_WIDTH - PADDING * 2.)
+                .w(ui((RESULTS_WIDTH - PADDING * 2.).into()))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(ui(2.))
                 .children(options.iter().enumerate().map(|(index, option)| {
                     let number = tinted(
                         option_number(index),
@@ -461,7 +462,8 @@ impl SelectionPopover {
                     } else {
                         palette.muted
                     };
-                    let text = option_text(target, option, index, marks, dark);
+                    let text =
+                        option_text(target, option, index, marks, dark, theme::get(cx).ui_scale);
                     let item = option_row(item(index), number, text)
                         .text_color(palette.muted)
                         .on_click({
@@ -473,14 +475,14 @@ impl SelectionPopover {
                 .child(running_footer(label, &palette))
                 .into_any_element(),
             Mode::Running { label, .. } => div()
-                .px(px(10.))
-                .py(px(8.))
+                .px(ui(10.))
+                .py(ui(8.))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(ui(8.))
                 .text_color(palette.muted)
                 .whitespace_nowrap()
-                .child(draftmux_ui::activity::spinner(&palette).size(px(13.)))
+                .child(draftmux_ui::activity::spinner(&palette).size(ui(13.)))
                 .child(label.clone())
                 .into_any_element(),
             Mode::Results(options) => {
@@ -490,10 +492,10 @@ impl SelectionPopover {
                     editor::by_platform!("↵", "Enter")
                 );
                 div()
-                    .w(RESULTS_WIDTH - PADDING * 2.)
+                    .w(ui((RESULTS_WIDTH - PADDING * 2.).into()))
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(ui(2.))
                     .children(options.iter().enumerate().map(|(index, option)| {
                         let number = tinted(
                             option_number(index),
@@ -506,7 +508,14 @@ impl SelectionPopover {
                         } else {
                             palette.text
                         };
-                        let text = option_text(target, option, index, marks, dark);
+                        let text = option_text(
+                            target,
+                            option,
+                            index,
+                            marks,
+                            dark,
+                            theme::get(cx).ui_scale,
+                        );
                         let item = option_row(item(index), number, text).on_click({
                             let this = this.clone();
                             move |_, _, cx| this.update(cx, |this, cx| this.apply(index, cx))
@@ -524,9 +533,9 @@ impl SelectionPopover {
                     .into_any_element()
             }
             Mode::Error(message) => div()
-                .max_w(RESULTS_WIDTH - PADDING * 2.)
-                .px(px(10.))
-                .py(px(8.))
+                .max_w(ui((RESULTS_WIDTH - PADDING * 2.).into()))
+                .px(ui(10.))
+                .py(ui(8.))
                 .text_color(palette.muted)
                 .child(message.clone())
                 .into_any_element(),
@@ -553,13 +562,20 @@ pub(super) fn previews(label: &str, options: &[String], target: Target, cx: &App
     let palette = theme::palette(cx);
     let dark = theme::get(cx).dark;
     div()
-        .w(RESULTS_WIDTH - PADDING * 2.)
+        .w(ui((RESULTS_WIDTH - PADDING * 2.).into()))
         .flex()
         .flex_col()
-        .gap(px(2.))
+        .gap(ui(2.))
         .children(options.iter().enumerate().map(|(index, option)| {
             let number = option_number(index).text_color(palette.faint);
-            let text = option_text(target, option, index, palette.muted, dark);
+            let text = option_text(
+                target,
+                option,
+                index,
+                palette.muted,
+                dark,
+                theme::get(cx).ui_scale,
+            );
             option_row(div().id(("preview", index)), number, text).text_color(palette.muted)
         }))
         .child(running_footer(label, palette))
@@ -572,14 +588,14 @@ fn running_footer(label: &str, palette: &Palette) -> gpui::Div {
         div()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(8.))
-            .text_size(px(11.))
+            .gap(ui(6.))
+            .px(ui(8.))
+            .text_size(ui(11.))
             .text_color(palette.faint)
             .whitespace_nowrap()
             .child(draftmux_ui::activity::spinner(palette))
             .child(label.to_owned())
-            .child(div().ml(px(4.)).child("esc later"))
+            .child(div().ml(ui(4.)).child("esc later"))
             .child(DISCARD_HINT),
         palette,
     )
@@ -588,10 +604,10 @@ fn running_footer(label: &str, palette: &Palette) -> gpui::Div {
 /// A row of the options, numbered.
 fn option_row(row: Stateful<Div>, number: impl IntoElement, text: AnyElement) -> Stateful<Div> {
     row.flex()
-        .gap(px(8.))
-        .px(px(8.))
-        .py(px(7.))
-        .line_height(px(19.))
+        .gap(ui(8.))
+        .px(ui(8.))
+        .py(ui(7.))
+        .line_height(ui(19.))
         .child(number)
         .child(div().flex_1().min_w_0().child(text))
 }
@@ -599,9 +615,20 @@ fn option_row(row: Stateful<Div>, number: impl IntoElement, text: AnyElement) ->
 /// An option formatted as the draft's target shows it, in the row's text
 /// color: lines wrapped in the source flow as one paragraph, and bullets
 /// and links take `marks`.
-fn option_text(target: Target, option: &str, index: usize, marks: Hsla, dark: bool) -> AnyElement {
+fn option_text(
+    target: Target,
+    option: &str,
+    index: usize,
+    marks: Hsla,
+    dark: bool,
+    scale: f32,
+) -> AnyElement {
     let document = option_document(target, option);
-    markup_view::render_in_parent_color(&document, &option_style(marks, dark), ("text", index))
+    markup_view::render_in_parent_color(
+        &document,
+        &option_style(marks, dark).zoomed(scale),
+        ("text", index),
+    )
 }
 
 /// An option parsed in the draft's format. Markdown joins the lines of a
@@ -638,9 +665,9 @@ fn option_style(marks: Hsla, dark: bool) -> MarkupStyle {
 
 fn option_number(index: usize) -> Div {
     div()
-        .w(px(10.))
+        .w(ui(10.))
         .flex_none()
-        .text_size(px(11.))
+        .text_size(ui(11.))
         .child((index + 1).to_string())
 }
 
@@ -685,9 +712,9 @@ fn footer(keys: &[&str], palette: &Palette) -> gpui::Div {
 
 /// `row` under a rule, as the popover's last line.
 fn rule(row: gpui::Div, palette: &Palette) -> gpui::Div {
-    row.mt(px(4.))
-        .pt(px(6.))
-        .pb(px(3.))
+    row.mt(ui(4.))
+        .pt(ui(6.))
+        .pb(ui(3.))
         .border_t_1()
         .border_color(palette.menu_line)
 }
@@ -695,9 +722,9 @@ fn rule(row: gpui::Div, palette: &Palette) -> gpui::Div {
 fn hints(keys: &[&str], palette: &Palette) -> gpui::Div {
     div()
         .flex()
-        .gap(px(10.))
-        .px(px(8.))
-        .text_size(px(11.))
+        .gap(ui(10.))
+        .px(ui(8.))
+        .text_size(ui(11.))
         .text_color(palette.faint)
         .whitespace_nowrap()
         .children(keys.iter().map(|hint| hint.to_string()))

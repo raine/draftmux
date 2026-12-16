@@ -3,6 +3,7 @@
 
 use super::*;
 use draftmux_settings::SelectionAction;
+use draftmux_ui::theme::ui;
 
 pub(super) struct ActionEditor {
     index: Option<usize>,
@@ -54,8 +55,8 @@ impl SettingsWindow {
 
     fn edit_action(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.settings(cx).selection_actions();
-        let name = theme::editor(instructions_style, cx);
-        let prompt = theme::editor(instructions_style, cx);
+        let name = theme::field(instructions_style, cx);
+        let prompt = theme::field(instructions_style, cx);
         if let Some(action) = index.and_then(|index| saved.get(index)) {
             name.update(cx, |editor, cx| editor.set_text(&action.name, cx));
             prompt.update(cx, |editor, cx| editor.set_text(&action.prompt, cx));
@@ -111,7 +112,7 @@ impl SettingsWindow {
             let controls =
                 div()
                     .flex()
-                    .gap(px(6.))
+                    .gap(ui(6.))
                     .when(self.action_editor.is_none(), |controls| {
                         controls
                             .when(index > 0, |controls| {
@@ -163,8 +164,8 @@ impl SettingsWindow {
         if let Some(edit) = &self.action_editor {
             let field = |editor: &Entity<Editor>, height| {
                 div()
-                    .h(px(height))
-                    .rounded(px(6.))
+                    .h(ui(height))
+                    .rounded(ui(6.))
                     .bg(c.control)
                     .border(px(0.5))
                     .border_color(c.field_ring)
@@ -175,9 +176,9 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
-                    .px(px(12.))
-                    .py(px(10.))
+                    .gap(ui(6.))
+                    .px(ui(12.))
+                    .py(ui(10.))
                     .child(label(c, "Name", false))
                     .child(field(&edit.name, 32.))
                     .child(label(c, "Prompt", false))
@@ -186,7 +187,7 @@ impl SettingsWindow {
                         div()
                             .flex()
                             .justify_end()
-                            .gap(px(6.))
+                            .gap(ui(6.))
                             .child(push_button(
                                 c,
                                 "cancel-action",

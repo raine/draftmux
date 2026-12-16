@@ -52,6 +52,9 @@ pub struct Settings {
     /// Unset checks; `DRAFTMUX_NO_UPDATE_CHECK` turns checks off regardless.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_for_updates: Option<bool>,
+    /// Interface size in percent. Unset follows the desktop text scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui_scale: Option<u16>,
     /// Experimental: parked selection requests stay after their options
     /// were seen, until discarded or applied.
     #[serde(

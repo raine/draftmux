@@ -355,14 +355,6 @@ impl ListBounce {
     }
 }
 
-impl IntoElement for ListBounce {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for ListBounce {
     type RequestLayoutState = ();
     type PrepaintState = Hitbox;

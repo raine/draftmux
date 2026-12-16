@@ -66,7 +66,8 @@ pub fn window_options(mut options: gpui::WindowOptions) -> gpui::WindowOptions {
     options
 }
 pub fn toolbar_items(palette: &draftmux_ui::theme::Palette) -> Option<gpui::AnyElement> {
-    use gpui::{MouseButton, div, prelude::*, px};
+    use draftmux_ui::theme::ui;
+    use gpui::{MouseButton, div, prelude::*};
     Some(
         div()
             .flex()
@@ -74,12 +75,12 @@ pub fn toolbar_items(palette: &draftmux_ui::theme::Palette) -> Option<gpui::AnyE
             .child(
                 div()
                     .id("open-settings")
-                    .mx(px(12.))
-                    .my(px(10.))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .text_size(px(12.))
-                    .rounded(px(5.))
+                    .mx(ui(12.))
+                    .my(ui(10.))
+                    .px(ui(8.))
+                    .py(ui(4.))
+                    .text_size(ui(12.))
+                    .rounded(ui(5.))
                     .hover(|s| s.bg(palette.hover))
                     .active(|style| style.opacity(0.8))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -89,11 +90,11 @@ pub fn toolbar_items(palette: &draftmux_ui::theme::Palette) -> Option<gpui::AnyE
             .child(
                 div()
                     .id("open-about")
-                    .mr(px(12.))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .text_size(px(12.))
-                    .rounded(px(5.))
+                    .mr(ui(12.))
+                    .px(ui(8.))
+                    .py(ui(4.))
+                    .text_size(ui(12.))
+                    .rounded(ui(5.))
                     .hover(|s| s.bg(palette.hover))
                     .active(|style| style.opacity(0.8))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

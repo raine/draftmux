@@ -4,6 +4,7 @@
 //! their size, focus between it and the main window, and hiding it while
 //! the app is inactive.
 
+use draftmux_ui::theme::ui;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -346,7 +347,7 @@ impl SelectionPopover {
         let row = px(7.) * 2. + px(19.) * lines as f32;
         let rows = row * count as f32 + px(2.) * (count - 1) as f32;
         // The footer and the panel's padding.
-        Some(rows + px(32.) + PADDING * 2.)
+        Some((rows + px(32.) + PADDING * 2.) * theme::get(cx).ui_scale)
     }
 
     /// Opens the panel at `bounds`, pinned at the `side` edge where the
@@ -596,6 +597,7 @@ pub(super) struct PopoverPanel {
 
 impl Render for PopoverPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        theme::size_window(window, cx);
         let popover = self.popover.clone();
         let size = window.viewport_size();
         popover.update(cx, |popover, cx| popover.panel_sized(size, cx));
@@ -617,7 +619,7 @@ impl Render for PopoverPanel {
             .size_full()
             .bg(background)
             .text_color(text)
-            .text_size(px(13.))
+            .text_size(ui(13.))
             .font_family(editor::platform::ui_font())
             // A click makes the panel key; give the keyboard back to the
             // editor, unless the comment field has it.
@@ -653,7 +655,7 @@ fn measured(content: AnyElement, report: impl Fn(Size<Pixels>, &mut App) + 'stat
         .absolute()
         .top_0()
         .left_0()
-        .p(PADDING)
+        .p(ui(PADDING.into()))
         .child(content)
         .child(
             canvas(

@@ -1,5 +1,6 @@
 //! A cached rendering boundary for the preview's fixed-size viewport.
 
+use draftmux_ui::theme::ui;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -301,16 +302,16 @@ impl Preview {
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .mx(px(-4.))
-                .mb(px(20.))
-                .pl(px(12.))
-                .pr(px(6.))
-                .py(px(7.))
-                .rounded(px(10.))
+                .gap(ui(10.))
+                .mx(ui(-4.))
+                .mb(ui(20.))
+                .pl(ui(12.))
+                .pr(ui(6.))
+                .py(ui(7.))
+                .rounded(ui(10.))
                 .bg(palette.accent_soft)
-                .text_size(px(12.5))
-                .line_height(px(17.))
+                .text_size(ui(12.5))
+                .line_height(ui(17.))
                 .text_color(palette.text)
                 .child(div().flex_1().min_w_0().child(
                     "Wrapped lines show as line breaks in a GitHub comment. \
@@ -320,14 +321,14 @@ impl Preview {
                     div()
                         .id("file-hint-accept")
                         .flex_none()
-                        .h(px(22.))
-                        .px(px(9.))
+                        .h(ui(22.))
+                        .px(ui(9.))
                         .flex()
                         .items_center()
-                        .rounded(px(6.))
+                        .rounded(ui(6.))
                         .bg(palette.accent)
                         .text_color(palette.on_accent)
-                        .text_size(px(12.))
+                        .text_size(ui(12.))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .hover(|style| style.opacity(0.9))
                         .active(|style| style.opacity(0.8))
@@ -343,11 +344,11 @@ impl Preview {
                         .id("file-hint-dismiss")
                         .aria_label("Dismiss")
                         .flex_none()
-                        .size(px(22.))
+                        .size(ui(22.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(6.))
+                        .rounded(ui(6.))
                         .hover(|style| style.bg(palette.hover))
                         .active(|style| style.opacity(0.8))
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -358,7 +359,7 @@ impl Preview {
                         .child(
                             gpui::svg()
                                 .path(crate::assets::CLOSE_ICON)
-                                .size(px(10.))
+                                .size(ui(10.))
                                 .text_color(palette.muted),
                         ),
                 ),
@@ -375,13 +376,13 @@ impl Preview {
             fields.len() == 1 && (fields.contains_key("title") || fields.contains_key("subject"));
         Some(
             div()
-                .rounded(px(10.))
+                .rounded(ui(10.))
                 .bg(palette.card)
                 .border_1()
                 .border_color(palette.card_ring)
                 .shadow(vec![draftmux_ui::shadow(palette.card_drop, 1., 3., 0.)])
-                .mx(px(-4.))
-                .mb(px(20.))
+                .mx(ui(-4.))
+                .mb(ui(20.))
                 .children(fields.iter().enumerate().map(|(index, (key, value))| {
                     let group: gpui::SharedString = format!("field-{index}").into();
                     let copied = self.copied_field.as_ref() == Some(key);
@@ -398,18 +399,18 @@ impl Preview {
                         .group(group.clone())
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .pl(px(12.))
-                        .pr(px(6.))
-                        .py(px(7.))
-                        .text_size(px(13.))
+                        .gap(ui(8.))
+                        .pl(ui(12.))
+                        .pr(ui(6.))
+                        .py(ui(7.))
+                        .text_size(ui(13.))
                         .text_color(palette.text)
                         .when(index > 0, |row| {
                             row.border_t_1().border_color(palette.hairline)
                         })
                         .child(
                             div()
-                                .when(!compact_label, |label| label.w(px(64.)))
+                                .when(!compact_label, |label| label.w(ui(64.)))
                                 .flex_shrink_0()
                                 .text_color(palette.muted)
                                 .child(label),
@@ -436,12 +437,12 @@ impl Preview {
                                 .tab_index(0)
                                 .aria_label(format!("Copy {key}"))
                                 .cursor_pointer()
-                                .size(px(28.))
+                                .size(ui(28.))
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(5.))
+                                .rounded(ui(5.))
                                 .opacity(if copied { 1. } else { 0. })
                                 .group_hover(group, |style| style.opacity(1.))
                                 .focus_visible(|style| style.opacity(1.).bg(palette.hover))
@@ -457,7 +458,7 @@ impl Preview {
                                         } else {
                                             crate::assets::COPY_ICON
                                         })
-                                        .size(px(14.))
+                                        .size(ui(14.))
                                         .text_color(if copied {
                                             palette.toast_done
                                         } else {
@@ -565,7 +566,7 @@ impl Preview {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(14.))
+                    .text_size(ui(14.))
                     .text_color(theme.palette.faint)
                     .child("Nothing to preview")
                     .into_any_element(),

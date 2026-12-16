@@ -1,6 +1,7 @@
 //! The toolbar's update button and the card it opens with what changed in
 //! the offered release and a way to take it.
 
+use draftmux_ui::theme::ui;
 use std::time::Duration;
 
 use gpui::{
@@ -111,12 +112,12 @@ impl Chrome {
             div().relative().flex_none().children(card).child(
                 div()
                     .id("update")
-                    .h(px(22.))
-                    .px(px(9.))
+                    .h(ui(22.))
+                    .px(ui(9.))
                     .flex()
                     .items_center()
                     .rounded_full()
-                    .text_size(px(12.))
+                    .text_size(ui(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .bg(palette.accent_soft)
                     .text_color(palette.accent)
@@ -204,13 +205,13 @@ fn update_card(
         .track_focus(&card.focus)
         .key_context("UpdateCard")
         .occlude()
-        .w(px(380.))
+        .w(ui(380.))
         .flex()
         .flex_col()
-        .rounded(px(10.))
+        .rounded(ui(10.))
         .bg(palette.menu)
-        .text_size(px(13.))
-        .line_height(px(18.))
+        .text_size(ui(13.))
+        .line_height(ui(18.))
         .text_color(palette.text)
         .shadow(vec![
             shadow(hex(0x00000033), 0., 0., 0.5),
@@ -223,12 +224,12 @@ fn update_card(
         )
         .child(
             div()
-                .px(px(16.))
-                .pt(px(14.))
-                .pb(px(12.))
+                .px(ui(16.))
+                .pt(ui(14.))
+                .pb(ui(12.))
                 .flex()
                 .flex_col()
-                .gap(px(3.))
+                .gap(ui(3.))
                 .border_b_1()
                 .border_color(palette.hairline)
                 .child(
@@ -238,8 +239,8 @@ fn update_card(
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
-                        .line_height(px(16.))
+                        .text_size(ui(12.))
+                        .line_height(ui(16.))
                         .text_color(palette.muted)
                         .child(detail),
                 ),
@@ -247,32 +248,32 @@ fn update_card(
         .child(
             div()
                 .id("update-notes-scroll")
-                .max_h(px(320.))
+                .max_h(ui(320.))
                 .overflow_y_scroll()
                 .track_scroll(&card.scroll)
-                .px(px(16.))
-                .py(px(12.))
+                .px(ui(16.))
+                .py(ui(12.))
                 .child(notes),
         )
         .child(
             div()
-                .px(px(16.))
-                .py(px(10.))
+                .px(ui(16.))
+                .py(ui(10.))
                 .flex()
                 .justify_end()
-                .gap(px(8.))
+                .gap(ui(8.))
                 .border_t_1()
                 .border_color(palette.hairline)
-                .text_size(px(12.))
+                .text_size(ui(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .child(
                     div()
                         .id("update-later")
-                        .h(px(24.))
-                        .px(px(9.))
+                        .h(ui(24.))
+                        .px(ui(9.))
                         .flex()
                         .items_center()
-                        .rounded(px(6.))
+                        .rounded(ui(6.))
                         .bg(palette.control)
                         .shadow(vec![
                             shadow(palette.line_strong, 0., 0., 0.5),
@@ -288,11 +289,11 @@ fn update_card(
                 .child(
                     div()
                         .id("update-take")
-                        .h(px(24.))
-                        .px(px(9.))
+                        .h(ui(24.))
+                        .px(ui(9.))
                         .flex()
                         .items_center()
-                        .rounded(px(6.))
+                        .rounded(ui(6.))
                         .text_color(palette.on_accent)
                         .bg(linear_gradient(
                             180.,

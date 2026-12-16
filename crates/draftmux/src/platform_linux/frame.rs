@@ -1,4 +1,5 @@
 //! Client decorations for compositors that do not provide a title bar.
+use draftmux_ui::theme::ui;
 use gpui::{
     AnyElement, App, CursorStyle, Decorations, Div, MouseButton, ResizeEdge, Tiling, Window,
     WindowButton, WindowButtonLayout, div, prelude::*, px,
@@ -42,8 +43,8 @@ pub fn frame(
                     let close = close.boxed_clone();
                     div()
                         .id(button.id())
-                        .w(px(34.))
-                        .h(px(28.))
+                        .w(ui(34.))
+                        .h(ui(28.))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -79,11 +80,11 @@ pub fn frame(
         .font_family(editor::platform::ui_font())
         .child(
             div()
-                .h(px(32.))
+                .h(ui(32.))
                 .flex_none()
                 .flex()
                 .items_center()
-                .px(px(5.))
+                .px(ui(5.))
                 .when(controls.window_menu, |bar| {
                     bar.on_mouse_down(MouseButton::Right, |event, window, _| {
                         window.show_window_menu(event.position)
@@ -97,7 +98,7 @@ pub fn frame(
                     }
                 })
                 .child(buttons(&layout.left))
-                .child(div().flex_1().text_size(px(12.)).text_center().child(title))
+                .child(div().flex_1().text_size(ui(12.)).text_center().child(title))
                 .child(buttons(&layout.right)),
         )
         .child(div().flex_1().min_h_0().child(content))

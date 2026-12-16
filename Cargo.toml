@@ -14,12 +14,13 @@ license = "MIT"
 # (`cargo tree --target aarch64-apple-darwin -i <crate>`), then run
 # `cargo update -p gpui -p gpui_platform` and fix API changes.
 [workspace.dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc659fcc06453e6358843dfe216", default-features = false }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc659fcc06453e6358843dfe216", default-features = false }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "9935ef714a27c00b1ae176b8bfdd896ece2867f0", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "9935ef714a27c00b1ae176b8bfdd896ece2867f0", default-features = false }
 
 # Mirrors Zed's root [patch.crates-io] at the pinned rev for crates in the
 # gpui graph; git dependents don't inherit Zed's patches.
 [patch.crates-io]
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }
 calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
 khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
-async-task = { git = "https://github.com/zed-industries/async-task.git", rev = "015845a19fc31752c02367567d3b8900a406f9da" }
+async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }

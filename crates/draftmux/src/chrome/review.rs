@@ -8,6 +8,7 @@
 //! is compared, kept and selected is the session's
 //! ([`ReviewState`](draftmux_core::review::ReviewState)).
 
+use draftmux_ui::theme::ui;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -590,14 +591,14 @@ impl Chrome {
             div()
                 .id("review")
                 .flex_none()
-                .h(px(24.))
+                .h(ui(24.))
                 .pl(px(if count > 0 { 5. } else { 9. }))
-                .pr(px(9.))
+                .pr(ui(9.))
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .rounded(px(6.))
-                .text_size(px(12.))
+                .gap(ui(6.))
+                .rounded(ui(6.))
+                .text_size(ui(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .when(open, |button| button.bg(palette.selected_row))
                 .hover(|style| style.bg(palette.hover))
@@ -611,13 +612,13 @@ impl Chrome {
                 .when(count > 0, |button| {
                     button.child(
                         div()
-                            .min_w(px(16.))
-                            .h(px(16.))
-                            .px(px(4.))
+                            .min_w(ui(16.))
+                            .h(ui(16.))
+                            .px(ui(4.))
                             .flex()
                             .items_center()
-                            .rounded(px(8.))
-                            .text_size(px(10.5))
+                            .rounded(ui(8.))
+                            .text_size(ui(10.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(palette.on_accent)
                             .bg(palette.accent)
@@ -692,15 +693,15 @@ impl Chrome {
             .h(COLUMN_HEAD_HEIGHT)
             .flex()
             .items_center()
-            .gap(px(7.))
-            .px(px(16.))
-            .text_size(px(11.5))
+            .gap(ui(7.))
+            .px(ui(16.))
+            .text_size(ui(11.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(palette.muted)
             .bg(palette.toolbar)
             .border_b_1()
             .border_color(palette.hairline)
-            .child(div().flex_none().size(px(7.)).rounded_full().bg(if before {
+            .child(div().flex_none().size(ui(7.)).rounded_full().bg(if before {
                 palette.removed
             } else {
                 palette.added
@@ -769,13 +770,13 @@ impl Chrome {
         let range = div()
             .id("review-range")
             .flex_none()
-            .h(px(24.))
-            .pl(px(8.))
-            .pr(px(6.))
+            .h(ui(24.))
+            .pl(ui(8.))
+            .pr(ui(6.))
             .flex()
             .items_center()
-            .gap(px(4.))
-            .rounded(px(6.))
+            .gap(ui(4.))
+            .rounded(ui(6.))
             .font_weight(FontWeight::MEDIUM)
             .when(menu_open, |button| button.bg(palette.hover))
             .hover(|style| style.bg(palette.hover))
@@ -793,7 +794,7 @@ impl Chrome {
             .child(
                 svg()
                     .path(CHEVRON_ICON)
-                    .size(px(9.))
+                    .size(ui(9.))
                     .text_color(palette.muted)
                     .with_transformation(Transformation::rotate(percentage(0.25))),
             );
@@ -814,13 +815,13 @@ impl Chrome {
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(ui(4.))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .pl(px(4.))
-                        .mr(px(2.))
+                        .pl(ui(4.))
+                        .mr(ui(2.))
                         .border_l_1()
                         .border_color(palette.hairline)
                         .child(step_button(
@@ -833,7 +834,7 @@ impl Chrome {
                         .child(
                             div()
                                 .id("review-position")
-                                .px(px(2.))
+                                .px(ui(2.))
                                 .text_color(palette.muted)
                                 .whitespace_nowrap()
                                 .when(selected.is_none(), |position| {
@@ -896,13 +897,13 @@ impl Chrome {
             .h(BAR_HEIGHT)
             .flex()
             .items_center()
-            .gap(px(4.))
-            .pl(px(4.))
-            .pr(px(8.))
+            .gap(ui(4.))
+            .pl(ui(4.))
+            .pr(ui(8.))
             .bg(palette.toolbar)
             .border_b_1()
             .border_color(palette.hairline)
-            .text_size(px(12.))
+            .text_size(ui(12.))
             // Clicks on the controls never clear the selected change.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(range)
@@ -910,7 +911,7 @@ impl Chrome {
             .when(count == 0, |bar| {
                 bar.child(
                     div()
-                        .pl(px(10.))
+                        .pl(ui(10.))
                         .border_l_1()
                         .border_color(palette.hairline)
                         .text_color(palette.muted)
@@ -922,11 +923,11 @@ impl Chrome {
                 div()
                     .id("review-done")
                     .flex_none()
-                    .h(px(24.))
-                    .px(px(9.))
+                    .h(ui(24.))
+                    .px(ui(9.))
                     .flex()
                     .items_center()
-                    .rounded(px(6.))
+                    .rounded(ui(6.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.on_accent)
                     .bg(linear_gradient(
@@ -1046,11 +1047,11 @@ fn bar_button(
     div()
         .id(id)
         .flex_none()
-        .h(px(24.))
-        .px(px(7.))
+        .h(ui(24.))
+        .px(ui(7.))
         .flex()
         .items_center()
-        .rounded(px(6.))
+        .rounded(ui(6.))
         .font_weight(FontWeight::MEDIUM)
         // gpui allows one hover style per element, so both looks set it here.
         .when_else(
@@ -1084,11 +1085,11 @@ fn step_button(
     let palette = *palette;
     div()
         .id(id)
-        .size(px(22.))
+        .size(ui(22.))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
+        .rounded(ui(5.))
         .group(id)
         .hover(|style| style.bg(palette.hover))
         .active(|style| style.opacity(0.8))
@@ -1097,7 +1098,7 @@ fn step_button(
         .child(
             svg()
                 .path(CHEVRON_ICON)
-                .size(px(10.))
+                .size(ui(10.))
                 .text_color(palette.muted)
                 .group_hover(id, |style| style.text_color(palette.text))
                 .when(!forward, |icon| {

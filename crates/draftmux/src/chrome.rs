@@ -15,6 +15,7 @@ mod sidebar;
 mod skeleton;
 mod update_offer;
 
+use draftmux_ui::theme::ui;
 pub use find::{Find, FindNext, FindPrevious};
 use preview::Preview;
 
@@ -216,6 +217,7 @@ pub struct Chrome {
 
 impl Render for Chrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        theme::size_window(window, cx);
         let _timing = editor::timing::span("chrome-render");
         let palette = *theme::palette(cx);
         self.fit_to_width(window, cx);
@@ -241,7 +243,7 @@ impl Render for Chrome {
         // clipped rather than rewrapped; the pane beside it gives and takes
         // the room.
         let split = split_width(
-            window.viewport_size().width,
+            layout_width(window, self.show_sidebar),
             self.chat_width,
             self.show_sidebar,
         );
@@ -426,7 +428,11 @@ impl Render for Chrome {
                 cx.listener(|this, event: &DragMoveEvent<ChatResize>, window, cx| {
                     let width = window.viewport_size().width - event.event.position.x;
                     this.resize_chat(
-                        clamp_chat_width(width, window.viewport_size().width, this.show_sidebar),
+                        clamp_chat_width(
+                            width,
+                            layout_width(window, this.show_sidebar),
+                            this.show_sidebar,
+                        ),
                         cx,
                     );
                 }),
@@ -447,7 +453,7 @@ impl Render for Chrome {
                                 .flex()
                                 .justify_end()
                                 .overflow_hidden()
-                                .w(SIDEBAR_WIDTH * sidebar_open)
+                                .w(ui(f32::from(SIDEBAR_WIDTH) * sidebar_open))
                                 .child(sidebar),
                         )
                     })
@@ -456,7 +462,7 @@ impl Render for Chrome {
                         pane(palette.chat, &palette)
                             .w(clamp_chat_width(
                                 self.chat_width,
-                                window.viewport_size().width,
+                                layout_width(window, self.show_sidebar),
                                 self.show_sidebar,
                             ))
                             .flex_none()
@@ -883,12 +889,12 @@ impl Chrome {
             .gap_1()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(ui(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.muted)
                     .child("No drafts"),
             )
-            .child(div().text_size(px(12.)).text_color(palette.faint).child(
+            .child(div().text_size(ui(12.)).text_color(palette.faint).child(
                 "Run /draftmux in Claude Code or /skill:draftmux in pi to hand a message off.",
             ))
             .child(
@@ -1050,7 +1056,7 @@ impl Chrome {
     /// hold until the next crossing.
     fn fit_to_width(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let narrow = split_width(
-            window.viewport_size().width,
+            layout_width(window, self.show_sidebar),
             self.chat_width,
             self.show_sidebar,
         ) < SPLIT_MIN_WIDTH;
@@ -1840,7 +1846,7 @@ impl Chrome {
 
         div()
             .id("toolbar")
-            .h(TOOLBAR_HEIGHT)
+            .h(ui(TOOLBAR_HEIGHT.into()))
             .flex_none()
             .flex()
             // gpui's macOS backend ignores control areas; the handlers below
@@ -1870,7 +1876,7 @@ impl Chrome {
             .child(
                 sidebar_column(&palette)
                     .when(!self.show_sidebar, |bar| {
-                        bar.w(px(100.))
+                        bar.w(ui(100.))
                             .bg(palette.toolbar)
                             .border_r_0()
                             .border_b_1()
@@ -1885,20 +1891,20 @@ impl Chrome {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .pl(px(18.))
-                    .pr(px(12.))
+                    .pl(ui(18.))
+                    .pr(ui(12.))
                     .bg(palette.toolbar)
                     .border_b_1()
                     .border_color(palette.hairline)
                     .child(
                         div()
                             .id("toggle-sidebar")
-                            .h(px(24.))
-                            .px(px(6.))
+                            .h(ui(24.))
+                            .px(ui(6.))
                             .flex_none()
                             .flex()
                             .items_center()
-                            .rounded(px(6.))
+                            .rounded(ui(6.))
                             .hover(|style| style.bg(palette.hover))
                             .active(|style| style.opacity(0.8))
                             .tooltip(draftmux_ui::tooltip::text(if self.show_sidebar {
@@ -1914,7 +1920,7 @@ impl Chrome {
                             .child(
                                 svg()
                                     .path(crate::assets::SIDEBAR_ICON)
-                                    .size(px(16.))
+                                    .size(ui(16.))
                                     .text_color(palette.muted),
                             ),
                     )
@@ -1922,15 +1928,15 @@ impl Chrome {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(ui(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )
                     .children(subtitle.map(|(text, color)| {
                         div()
-                            .min_w(px(40.))
+                            .min_w(ui(40.))
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(ui(12.))
                             .text_color(color)
                             .child(text)
                     }))
@@ -1966,11 +1972,11 @@ impl Chrome {
             .child(
                 div()
                     .id("toggle-editor")
-                    .h(px(24.))
-                    .px(px(6.))
+                    .h(ui(24.))
+                    .px(ui(6.))
                     .flex()
                     .items_center()
-                    .rounded(px(6.))
+                    .rounded(ui(6.))
                     .group("toggle-editor")
                     .hover(|style| style.bg(palette.hover))
                     .active(|style| style.opacity(0.8))
@@ -1983,7 +1989,7 @@ impl Chrome {
                     .child(
                         svg()
                             .path(EDITOR_PANE_ICON)
-                            .size(px(16.))
+                            .size(ui(16.))
                             .text_color(if self.show_editor {
                                 palette.muted
                             } else {
@@ -1995,11 +2001,11 @@ impl Chrome {
             .child(
                 div()
                     .id("toggle-preview")
-                    .h(px(24.))
-                    .px(px(6.))
+                    .h(ui(24.))
+                    .px(ui(6.))
                     .flex()
                     .items_center()
-                    .rounded(px(6.))
+                    .rounded(ui(6.))
                     .group("toggle-preview")
                     .hover(|style| style.bg(palette.hover))
                     .active(|style| style.opacity(0.8))
@@ -2012,7 +2018,7 @@ impl Chrome {
                     .child(
                         svg()
                             .path(PREVIEW_ICON)
-                            .size(px(16.))
+                            .size(ui(16.))
                             .text_color(if self.show_preview {
                                 palette.muted
                             } else {
@@ -2042,13 +2048,13 @@ fn save_button(palette: &Palette, cx: &mut Context<Chrome>) -> impl IntoElement 
     div()
         .id("save-to-file")
         .flex_none()
-        .h(px(24.))
-        .px(px(9.))
+        .h(ui(24.))
+        .px(ui(9.))
         .flex()
         .items_center()
-        .gap(px(6.))
-        .rounded(px(6.))
-        .text_size(px(12.))
+        .gap(ui(6.))
+        .rounded(ui(6.))
+        .text_size(ui(12.))
         .font_weight(FontWeight::MEDIUM)
         .hover(|style| style.bg(palette.hover))
         .active(|style| style.opacity(0.8))
@@ -2056,7 +2062,7 @@ fn save_button(palette: &Palette, cx: &mut Context<Chrome>) -> impl IntoElement 
         .child("Save")
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(ui(11.))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(palette.faint)
                 .child(editor::by_platform!("⌘S", "Ctrl+S")),
@@ -2087,19 +2093,19 @@ fn target_switch(
         let label = if on { selected.label() } else { target.label() };
         let segment = div()
             .id(target.name())
-            .h(px(20.))
-            .px(px(9.))
+            .h(ui(20.))
+            .px(ui(9.))
             .flex()
             .items_center()
-            .gap(px(4.))
-            .rounded(px(5.5))
-            .text_size(px(12.))
+            .gap(ui(4.))
+            .rounded(ui(5.5))
+            .text_size(ui(12.))
             .child(label)
             .when(github, |segment| {
-                segment.mr(px(-2.)).child(
+                segment.mr(ui(-2.)).child(
                     svg()
                         .path(CHEVRON_ICON)
-                        .size(px(8.))
+                        .size(ui(8.))
                         .text_color(palette.muted)
                         .with_transformation(Transformation::rotate(percentage(0.25))),
                 )
@@ -2144,9 +2150,9 @@ fn target_switch(
     };
     div()
         .flex()
-        .p(px(2.))
-        .gap(px(2.))
-        .rounded(px(7.))
+        .p(ui(2.))
+        .gap(ui(2.))
+        .rounded(ui(7.))
         .bg(palette.segment_track)
         .children(
             Target::ALL
@@ -2204,11 +2210,22 @@ fn github_menu_panel(
 /// one column.
 fn sidebar_column(palette: &Palette) -> gpui::Div {
     div()
-        .w(SIDEBAR_WIDTH)
+        .w(ui(SIDEBAR_WIDTH.into()))
         .flex_none()
         .bg(palette.sidebar)
         .border_r_1()
         .border_color(palette.sidebar_edge)
+}
+
+/// Chat widths are persisted in logical pixels. Account for the difference
+/// between the rendered sidebar and its nominal width before clamping them.
+fn layout_width(window: &Window, show_sidebar: bool) -> Pixels {
+    let width = window.viewport_size().width;
+    if show_sidebar {
+        width + SIDEBAR_WIDTH - ui(SIDEBAR_WIDTH.into()).to_pixels(window.rem_size())
+    } else {
+        width
+    }
 }
 
 /// `width` kept within the chat's minimum and the room the window leaves it
@@ -2234,14 +2251,18 @@ fn chat_resize_handle(cx: &mut Context<Chrome>) -> impl IntoElement {
         .top_0()
         .bottom_0()
         .left(px(-3.))
-        .w(px(6.))
+        .w(ui(6.))
         .cursor(CursorStyle::ResizeLeftRight)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_drag(ChatResize, |_, _, _, cx| cx.new(|_| Empty))
         .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
             if event.click_count() == 2 {
                 this.resize_chat(
-                    clamp_chat_width(CHAT_WIDTH, window.viewport_size().width, this.show_sidebar),
+                    clamp_chat_width(
+                        CHAT_WIDTH,
+                        layout_width(window, this.show_sidebar),
+                        this.show_sidebar,
+                    ),
                     cx,
                 );
             }
@@ -2282,7 +2303,7 @@ fn split_resize_handle(palette: &Palette, cx: &mut Context<Chrome>) -> impl Into
         .top_0()
         .bottom_0()
         .left(px(-3.))
-        .w(px(6.))
+        .w(ui(6.))
         .cursor(CursorStyle::ResizeLeftRight)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_drag(SplitResize, |_, _, _, cx| cx.new(|_| Empty))
@@ -2297,7 +2318,7 @@ fn split_resize_handle(palette: &Palette, cx: &mut Context<Chrome>) -> impl Into
                 .top_0()
                 .bottom_0()
                 .left(px(2.))
-                .w(px(2.))
+                .w(ui(2.))
                 .group_hover("split-resize", |style| style.bg(palette.line_strong)),
         )
 }
@@ -2415,17 +2436,17 @@ fn pane(bg: Hsla, palette: &Palette) -> gpui::Div {
 fn empty_state_button(id: &'static str, label: &'static str, palette: &Palette) -> Stateful<Div> {
     div()
         .id(id)
-        .h(px(24.))
-        .px(px(10.))
+        .h(ui(24.))
+        .px(ui(10.))
         .flex()
         .items_center()
-        .rounded(px(6.))
+        .rounded(ui(6.))
         .border_1()
         .border_color(palette.line_strong)
         .bg(palette.control)
         .hover(|style| style.bg(palette.control_hover))
         .active(|style| style.opacity(0.8))
-        .text_size(px(12.5))
+        .text_size(ui(12.5))
         .text_color(palette.text)
         .child(label)
 }

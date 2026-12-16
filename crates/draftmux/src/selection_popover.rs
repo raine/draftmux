@@ -653,7 +653,7 @@ impl SelectionPopover {
 
     /// Swaps the items for the comment field and gives it the keyboard.
     fn start_comment(&mut self, cx: &mut Context<Self>) {
-        let field = theme::editor(view::comment_style, cx);
+        let field = theme::field(view::comment_style, cx);
         // Typing grows the field, and the panel with it.
         let observer = cx.subscribe(&field, |this, _, event, cx| {
             if matches!(event, EditorEvent::Edited) {

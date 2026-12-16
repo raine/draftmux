@@ -1,6 +1,7 @@
 //! The Agent pages' form: pop-ups, override markers and rows.
 
 use super::*;
+use draftmux_ui::theme::ui;
 
 impl SettingsWindow {
     /// A pop-up for `field` with its menu or model picker when open.
@@ -59,7 +60,7 @@ impl SettingsWindow {
                 button.child(deferred(
                     anchored()
                         .anchor(Anchor::TopLeft)
-                        .offset(point(px(0.), px(24.)))
+                        .offset(point(px(0.), px(24. * theme::get(cx).ui_scale)))
                         .child(picker),
                 ))
             })
@@ -101,7 +102,7 @@ impl SettingsWindow {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(ui(6.))
                 .children(marker)
                 .child(control),
         )
@@ -331,24 +332,24 @@ impl SettingsWindow {
             });
         let inherited_box = inherited_text.map(|(text, from)| {
             div()
-                .px(px(8.))
-                .py(px(6.))
-                .rounded(px(6.))
+                .px(ui(8.))
+                .py(ui(6.))
+                .rounded(ui(6.))
                 .bg(c.inset)
-                .text_size(px(12.))
+                .text_size(ui(12.))
                 .text_color(c.muted)
                 .when(replace, |inherited| inherited.line_through())
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(ui(11.))
                         .text_color(c.faint)
-                        .mb(px(2.))
+                        .mb(ui(2.))
                         .child(format!("Inherited from {from}")),
                 )
                 .child(text)
         });
         let replace_row = rule.map(|(ix, _)| {
-            div().mx(px(-12.)).child(row(
+            div().mx(ui(-12.)).child(row(
                 label(c, "Replace inherited", false),
                 Vec::new(),
                 switch(
@@ -372,15 +373,15 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .px(px(12.))
-            .py(px(7.))
+            .gap(ui(6.))
+            .px(ui(12.))
+            .py(ui(7.))
             .child(header)
             .children(inherited_box)
             .child(
                 div()
-                    .h(px(84.))
-                    .rounded(px(6.))
+                    .h(ui(84.))
+                    .rounded(ui(6.))
                     .bg(c.control)
                     .border(px(0.5))
                     .border_color(c.field_ring)
@@ -402,7 +403,7 @@ impl SettingsWindow {
             row(
                 div()
                     .flex()
-                    .gap(px(4.))
+                    .gap(ui(4.))
                     .child("Runs pi with")
                     .child(mono(format!(
                         "PI_CODING_AGENT_DIR={}",

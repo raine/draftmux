@@ -17,6 +17,7 @@
 //! same stack. Each quote's × drops that selection and Clear drops them
 //! all; sending sends them together and drops them.
 
+use draftmux_ui::theme::ui;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -494,8 +495,8 @@ impl Quotes {
                         div()
                             .id("quote-list")
                             .occlude()
-                            .w(px(360.))
-                            .pb(px(4.))
+                            .w(ui(360.))
+                            .pb(ui(4.))
                             .rounded(COMPOSER_RADIUS)
                             .border_1()
                             .border_color(palette.line_strong)
@@ -518,10 +519,10 @@ impl Quotes {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(4.))
-            .h(px(20.))
-            .px(px(6.))
-            .rounded(px(5.))
+            .gap(ui(4.))
+            .h(ui(20.))
+            .px(ui(6.))
+            .rounded(ui(5.))
             .border_1()
             .border_color(palette.hairline)
             .bg(if listed {
@@ -541,7 +542,7 @@ impl Quotes {
             .child(
                 svg()
                     .path(QUOTE_ICON)
-                    .size(px(11.))
+                    .size(ui(11.))
                     .flex_none()
                     .text_color(palette.faint),
             )
@@ -569,12 +570,12 @@ impl Quotes {
         let head = div()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .h(px(18.))
-            .pl(px(5.))
-            .pr(px(2.))
-            .pb(px(2.))
-            .text_size(px(11.))
+            .gap(ui(6.))
+            .h(ui(18.))
+            .pl(ui(5.))
+            .pr(ui(2.))
+            .pb(ui(2.))
+            .text_size(ui(11.))
             .text_color(palette.muted)
             .child(match quotes.len() {
                 1 => "1 selection".to_string(),
@@ -594,8 +595,8 @@ impl Quotes {
                 div()
                     .id("clear-selections")
                     .flex_none()
-                    .px(px(5.))
-                    .rounded(px(4.))
+                    .px(ui(5.))
+                    .rounded(ui(4.))
                     .hover(|style| style.bg(palette.control_hover).text_color(palette.text))
                     .active(|style| style.opacity(0.8))
                     .tooltip(draftmux_ui::tooltip::text(if single {
@@ -617,11 +618,11 @@ impl Quotes {
             div()
                 .flex()
                 .items_center()
-                .gap(px(2.))
-                .h(px(22.))
-                .pl(px(7.))
-                .pr(px(2.))
-                .rounded(px(6.))
+                .gap(ui(2.))
+                .h(ui(22.))
+                .pl(ui(7.))
+                .pr(ui(2.))
+                .rounded(ui(6.))
                 .border_1()
                 .border_color(palette.hairline)
                 .bg(palette.hover)
@@ -648,10 +649,10 @@ impl Quotes {
         div()
             .flex()
             .flex_col()
-            .gap(px(2.))
-            .px(px(6.))
-            .pt(px(6.))
-            .pb(px(2.))
+            .gap(ui(2.))
+            .px(ui(6.))
+            .pt(ui(6.))
+            .pb(ui(2.))
             .child(head)
             .children(rows)
     }
@@ -932,18 +933,18 @@ fn sample_card(palette: &Palette) -> impl IntoElement {
         font_weight: Some(FontWeight::SEMIBOLD),
         ..Default::default()
     };
-    div().px(px(12.)).pt(px(12.)).child(
+    div().px(ui(12.)).pt(ui(12.)).child(
         div()
-            .px(px(12.))
-            .py(px(10.))
-            .rounded(px(10.))
+            .px(ui(12.))
+            .py(ui(10.))
+            .rounded(ui(10.))
             .bg(palette.card)
             .shadow(vec![
                 shadow(palette.card_ring, 0., 0., 0.5),
                 shadow(palette.card_drop, 1., 2., 0.),
             ])
-            .text_size(px(12.))
-            .line_height(px(18.))
+            .text_size(ui(12.))
+            .line_height(ui(18.))
             .text_color(palette.muted)
             .child(StyledText::new(text).with_highlights([(0..LEAD.len(), lead)])),
     )

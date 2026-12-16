@@ -1,6 +1,7 @@
 //! The Copy action: puts the draft on the pasteboard ready for its target.
 //! Copying never changes the draft.
 
+use draftmux_ui::theme::ui;
 use std::time::Duration;
 
 use crate::assets::{CHECK_ICON, COPY_ICON};
@@ -9,7 +10,7 @@ use draftmux_ui::shadow;
 use draftmux_ui::theme::Palette;
 use gpui::{
     Animation, AnimationExt, App, ClipboardItem, ElementId, FontWeight, KeyBinding, actions, div,
-    ease_out_quint, linear_color_stop, linear_gradient, prelude::*, px, svg,
+    ease_out_quint, linear_color_stop, linear_gradient, prelude::*, svg,
 };
 
 actions!(copy, [Copy]);
@@ -173,12 +174,12 @@ pub fn button(
     let color = palette.on_accent;
     div()
         .id("copy")
-        .h(px(24.))
-        .px(px(9.))
+        .h(ui(24.))
+        .px(ui(9.))
         .flex()
         .items_center()
-        .gap(px(6.))
-        .rounded(px(6.))
+        .gap(ui(6.))
+        .rounded(ui(6.))
         .bg(linear_gradient(
             180.,
             linear_color_stop(palette.primary_top, 0.),
@@ -195,12 +196,12 @@ pub fn button(
             shadow(palette.primary_ring, 0., 0., 0.5),
             shadow(palette.primary_drop, 1., 1.5, 0.),
         ])
-        .text_size(px(12.))
+        .text_size(ui(12.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.on_accent)
         .active(|style| style.opacity(0.8))
         .on_click(move |_, _, cx| on_click(cx))
-        .child(div().relative().size(px(14.)).with_animation(
+        .child(div().relative().size(ui(14.)).with_animation(
             key,
             Animation::new(ICON_FADE).with_easing(ease_out_quint()),
             move |icon, delta| {
@@ -218,7 +219,7 @@ pub fn button(
         .child("Copy")
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(ui(11.))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(palette.on_accent_muted)
                 .child(editor::by_platform!("⌘⇧C", "Ctrl+Shift+C")),

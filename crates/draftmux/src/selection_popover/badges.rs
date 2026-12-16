@@ -3,6 +3,7 @@
 //! its options wait, "!" when it failed. They fade in when a request parks
 //! and out where they were when it leaves.
 
+use draftmux_ui::theme::ui;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -147,11 +148,11 @@ pub(super) fn badges(this: &Entity<SelectionPopover>, preview: bool, cx: &App) -
 /// The box a badge's status sits in.
 fn badge_frame() -> Div {
     div()
-        .size(BADGE_SIZE)
+        .size(ui(BADGE_SIZE.into()))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
+        .rounded(ui(5.))
 }
 
 /// A spinner while the call runs, a dot once the options wait, "!" when it
@@ -160,12 +161,12 @@ fn badge_status(status: Status, palette: &Palette) -> AnyElement {
     match status {
         Status::Running => draftmux_ui::activity::spinner(palette).into_any_element(),
         Status::Ready => div()
-            .size(px(6.))
+            .size(ui(6.))
             .rounded_full()
             .bg(palette.accent)
             .into_any_element(),
         Status::Failed => div()
-            .text_size(px(11.))
+            .text_size(ui(11.))
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(palette.tool_error)
             .child("!")
@@ -212,13 +213,6 @@ pub(super) struct Badges {
     fading: Vec<(gpui::Point<Pixels>, AnyElement)>,
     /// Which of `items` were placed.
     shown: Vec<bool>,
-}
-
-impl IntoElement for Badges {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for Badges {
@@ -291,7 +285,8 @@ impl Element for Badges {
             badge.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
             let origin = point(
                 bounds.left() + BADGE_INSET,
-                row.top() + (row.size.height - BADGE_SIZE) / 2.,
+                row.top()
+                    + (row.size.height - ui(BADGE_SIZE.into()).to_pixels(window.rem_size())) / 2.,
             );
             let origin = origin.map(|v| v.round());
             badge.prepaint_at(origin, window, cx);

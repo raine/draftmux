@@ -14,6 +14,7 @@ pub(super) enum Field {
     Variant(Role),
     Target,
     ContextFiles,
+    UiScale,
     Alternatives,
     Backend,
     Handoff,
@@ -36,6 +37,7 @@ pub(super) enum Choice {
     /// A variant of opencode's model; `None` is the model's default.
     Variant(Role, Option<String>),
     Target(Target),
+    UiScale(Option<u16>),
     Alternatives(usize),
     Backend(DraftBackend),
     Handoff(Handoff),
@@ -62,6 +64,13 @@ pub(super) fn backend_label(backend: DraftBackend) -> SharedString {
         DraftBackend::SameAsSource => "Same as source".into(),
         DraftBackend::Agy => "Antigravity".into(),
     }
+}
+
+pub(super) fn ui_scale_label(value: Option<u16>) -> SharedString {
+    value.map_or_else(
+        || "System".into(),
+        |value| format!("{}%", value.clamp(75, 200)).into(),
+    )
 }
 
 fn item(label: SharedString, checked: bool, choice: Choice) -> MenuItem<Choice> {
@@ -160,6 +169,19 @@ impl SettingsWindow {
                 |target| target.label().into(),
                 Choice::Target,
             ),
+            Field::UiScale => {
+                let current = self.settings(cx).ui_scale;
+                std::iter::once(None)
+                    .chain([75, 90, 100, 110, 115, 125, 150, 175, 200].map(Some))
+                    .map(|value| {
+                        item(
+                            ui_scale_label(value),
+                            current == value,
+                            Choice::UiScale(value),
+                        )
+                    })
+                    .collect()
+            }
             Field::Alternatives => {
                 let current = self.settings(cx).alternatives();
                 ALTERNATIVES
@@ -233,7 +255,11 @@ impl SettingsWindow {
                 handoff_label(inherited.handoff.value),
                 own.handoff.is_none(),
             ),
-            Field::Thinking(_) | Field::Variant(_) | Field::ContextFiles | Field::Alternatives => {
+            Field::Thinking(_)
+            | Field::Variant(_)
+            | Field::ContextFiles
+            | Field::UiScale
+            | Field::Alternatives => {
                 return None;
             }
         };
@@ -303,6 +329,7 @@ impl SettingsWindow {
             Choice::Handoff(handoff) => {
                 self.update_scope(|scope| scope.handoff = Some(handoff), cx)
             }
+            Choice::UiScale(value) => self.update(|settings| settings.ui_scale = value, cx),
             Choice::Alternatives(count) => self.update(
                 |settings| {
                     settings.alternatives =
@@ -326,7 +353,7 @@ impl SettingsWindow {
                 Field::Handoff => scope.handoff = None,
                 Field::SelectionContext => scope.selection_context = None,
                 Field::ContextFiles => scope.context_files = None,
-                Field::Alternatives => {}
+                Field::UiScale | Field::Alternatives => {}
             },
             cx,
         );

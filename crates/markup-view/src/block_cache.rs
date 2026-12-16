@@ -158,13 +158,6 @@ impl MeasuredBlock {
     }
 }
 
-impl IntoElement for MeasuredBlock {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for MeasuredBlock {
     type RequestLayoutState = ();
     type PrepaintState = bool;

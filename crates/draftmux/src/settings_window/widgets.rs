@@ -1,5 +1,6 @@
 //! Form pieces of the Settings window, drawn like AppKit's grouped forms.
 
+use draftmux_ui::theme::ui;
 use std::ops::Deref;
 
 use gpui::{
@@ -95,10 +96,10 @@ pub fn group_title(c: &Colors, title: impl Into<SharedString>) -> gpui::Div {
         .flex()
         .items_center()
         .gap_2()
-        .mt(px(18.))
-        .mb(px(6.))
-        .mx(px(4.))
-        .text_size(px(12.))
+        .mt(ui(18.))
+        .mb(ui(6.))
+        .mx(ui(4.))
+        .text_size(ui(12.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.muted)
         .child(title.into())
@@ -109,7 +110,7 @@ pub fn group(c: &Colors, rows: Vec<AnyElement>) -> impl IntoElement {
     let mut group = div()
         .flex()
         .flex_col()
-        .rounded(px(10.))
+        .rounded(ui(10.))
         .bg(c.group)
         .shadow(vec![
             shadow(hex(0x0000001a), 0., 0., 0.5),
@@ -134,14 +135,14 @@ pub fn row(
     div()
         .flex()
         .items_center()
-        .gap(px(12.))
-        .min_h(px(40.))
-        .px(px(12.))
-        .py(px(7.))
+        .gap(ui(12.))
+        .min_h(ui(40.))
+        .px(ui(12.))
+        .py(ui(7.))
         .child(
             div()
                 .flex_1()
-                .min_w(px(150.))
+                .min_w(ui(150.))
                 .flex()
                 .flex_col()
                 .child(label)
@@ -152,7 +153,7 @@ pub fn row(
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(6.))
+                .gap(ui(6.))
                 .child(control),
         )
 }
@@ -162,17 +163,17 @@ pub fn label(c: &Colors, text: impl Into<SharedString>, overridden: bool) -> imp
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(ui(6.))
         .when(overridden, |label| {
-            label.child(div().size(px(6.)).rounded_full().bg(c.accent))
+            label.child(div().size(ui(6.)).rounded_full().bg(c.accent))
         })
         .child(text.into())
 }
 
 pub fn description(c: &Colors, text: impl Into<SharedString>) -> AnyElement {
     div()
-        .mt(px(2.))
-        .text_size(px(11.5))
+        .mt(ui(2.))
+        .text_size(ui(11.5))
         .text_color(c.muted)
         .child(text.into())
         .into_any_element()
@@ -180,8 +181,8 @@ pub fn description(c: &Colors, text: impl Into<SharedString>) -> AnyElement {
 
 pub fn warning(c: &Colors, text: impl Into<SharedString>) -> AnyElement {
     div()
-        .mt(px(2.))
-        .text_size(px(11.5))
+        .mt(ui(2.))
+        .text_size(ui(11.5))
         .text_color(c.warning)
         .child(format!("⚠ {}", text.into()))
         .into_any_element()
@@ -189,10 +190,10 @@ pub fn warning(c: &Colors, text: impl Into<SharedString>) -> AnyElement {
 
 pub fn note(c: &Colors, text: impl Into<SharedString>) -> impl IntoElement {
     div()
-        .mt(px(8.))
-        .mx(px(4.))
-        .text_size(px(11.5))
-        .line_height(px(11.5 * 1.45))
+        .mt(ui(8.))
+        .mx(ui(4.))
+        .text_size(ui(11.5))
+        .line_height(ui(11.5 * 1.45))
         .text_color(c.muted)
         .child(text.into())
 }
@@ -200,14 +201,14 @@ pub fn note(c: &Colors, text: impl Into<SharedString>) -> impl IntoElement {
 pub fn mono(text: impl Into<SharedString>) -> impl IntoElement {
     div()
         .font_family(MONO)
-        .text_size(px(11.5))
+        .text_size(ui(11.5))
         .child(text.into())
 }
 
 /// Where an inherited value comes from.
 pub fn source_tag(c: &Colors, text: impl Into<SharedString>, from_pi: bool) -> impl IntoElement {
     div()
-        .text_size(px(11.))
+        .text_size(ui(11.))
         .text_color(if from_pi { c.pi } else { c.faint })
         .whitespace_nowrap()
         .child(text.into())
@@ -227,25 +228,25 @@ pub fn popup_button(
         .id(id)
         .flex()
         .items_center()
-        .h(px(22.))
-        .pl(px(8.))
-        .pr(px(6.))
-        .gap(px(6.))
-        .rounded(px(5.5))
+        .h(ui(22.))
+        .pl(ui(8.))
+        .pr(ui(6.))
+        .gap(ui(6.))
+        .rounded(ui(5.5))
         .bg(c.control)
         .active(move |button| button.bg(pressed))
         .shadow(control_shadow(c))
         .text_color(if inherited { c.muted } else { c.text })
         .map(|button| match width {
-            Some(width) => button.w(px(width)),
-            None => button.max_w(px(260.)),
+            Some(width) => button.w(ui(width)),
+            None => button.max_w(ui(260.)),
         })
         .child(div().flex_1().min_w_0().truncate().child(text.into()))
         .child(
             svg()
                 .path(UPDOWN_ICON)
-                .w(px(9.))
-                .h(px(12.))
+                .w(ui(9.))
+                .h(ui(12.))
                 .flex_none()
                 .text_color(c.chevron),
         )
@@ -264,9 +265,9 @@ pub fn push_button(
         .id(id)
         .flex()
         .items_center()
-        .h(px(22.))
-        .px(px(9.))
-        .rounded(px(5.5))
+        .h(ui(22.))
+        .px(ui(9.))
+        .rounded(ui(5.5))
         .bg(c.control)
         .shadow(control_shadow(c))
         .whitespace_nowrap()
@@ -285,9 +286,9 @@ pub fn disabled_push_button(
         .id(id)
         .flex()
         .items_center()
-        .h(px(22.))
-        .px(px(9.))
-        .rounded(px(5.5))
+        .h(ui(22.))
+        .px(ui(9.))
+        .rounded(ui(5.5))
         .bg(c.control)
         .shadow(control_shadow(c))
         .whitespace_nowrap()
@@ -309,9 +310,9 @@ pub fn primary_button(
         .id(id)
         .flex()
         .items_center()
-        .h(px(22.))
-        .px(px(9.))
-        .rounded(px(5.5))
+        .h(ui(22.))
+        .px(ui(9.))
+        .rounded(ui(5.5))
         .text_color(c.on_accent)
         .bg(linear_gradient(
             180.,
@@ -347,13 +348,13 @@ pub fn reset_button(
         .flex()
         .items_center()
         .justify_center()
-        .size(px(20.))
-        .rounded(px(5.))
+        .size(ui(20.))
+        .rounded(ui(5.))
         .text_color(c.muted)
         .hover(move |button| button.bg(hover).text_color(text))
         .active(|style| style.opacity(0.8))
         .tooltip(draftmux_ui::tooltip::text("Reset"))
-        .child(svg().path(RESET_ICON).size(px(12.)).text_color(c.muted))
+        .child(svg().path(RESET_ICON).size(ui(12.)).text_color(c.muted))
         .on_click(on_click)
 }
 
@@ -368,9 +369,9 @@ pub fn switch(
     div()
         .id(id)
         .flex_none()
-        .w(px(32.))
-        .h(px(19.))
-        .p(px(2.))
+        .w(ui(32.))
+        .h(ui(19.))
+        .p(ui(2.))
         .rounded_full()
         .bg(if on { c.accent } else { c.switch_off })
         .when(inherited, |switch| switch.opacity(0.55))
@@ -379,7 +380,7 @@ pub fn switch(
         .when(on, |switch| switch.justify_end())
         .child(
             div()
-                .size(px(15.))
+                .size(ui(15.))
                 .rounded_full()
                 .bg(c.on_accent)
                 .shadow(vec![shadow(hex(0x00000040), 1., 2., 0.)]),
@@ -395,8 +396,8 @@ pub fn badge(c: &Colors, text: impl Into<SharedString>, kind: BadgeKind) -> impl
         BadgeKind::Warning => (c.warning_soft, c.warning),
     };
     div()
-        .text_size(px(10.5))
-        .px(px(6.))
+        .text_size(ui(10.5))
+        .px(ui(6.))
         .py(px(1.))
         .rounded_full()
         .bg(bg)

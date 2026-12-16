@@ -14,6 +14,7 @@ mod opencode_catalog;
 mod selection_actions;
 mod widgets;
 
+use draftmux_ui::theme::ui;
 use std::path::{Path, PathBuf};
 
 use draftmux_pi_profiles::{Availability, ModelRef, availability};
@@ -68,7 +69,11 @@ pub fn open(cx: &mut App) {
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(760.), px(600.)), cx)),
+        window_bounds: Some(WindowBounds::centered(
+            None,
+            size(px(760.) * theme::get(cx).ui_scale.max(1.), px(600.)),
+            cx,
+        )),
         window_min_size: Some(size(px(640.), px(420.))),
         titlebar: Some(TitlebarOptions {
             title: Some("Settings".into()),
@@ -124,7 +129,7 @@ impl Focusable for SettingsWindow {
 
 impl SettingsWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let instructions = theme::editor(instructions_style, cx);
+        let instructions = theme::field(instructions_style, cx);
         let settings = AppSettings::global(cx);
         let catalog = ProfileCatalog::global(cx);
         let subscriptions = vec![
@@ -435,15 +440,15 @@ impl SettingsWindow {
                 .id(gpui::ElementId::Name(id))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(8.))
-                .py(px(5.))
-                .rounded(px(6.))
+                .gap(ui(8.))
+                .px(ui(8.))
+                .py(ui(5.))
+                .rounded(ui(6.))
                 .when(self.page == page, |nav| nav.bg(c.selected_row))
                 .child(
                     svg()
                         .path(icon)
-                        .size(px(15.))
+                        .size(ui(15.))
                         .flex_none()
                         .text_color(c.accent),
                 )
@@ -452,13 +457,13 @@ impl SettingsWindow {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .when(mono_text, |text| text.font_family(MONO).text_size(px(12.)))
+                        .when(mono_text, |text| text.font_family(MONO).text_size(ui(12.)))
                         .child(text),
                 )
                 .when_some(count.filter(|n| *n > 0), |nav, n| {
                     nav.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(ui(11.))
                             .text_color(c.faint)
                             .child(n.to_string()),
                     )
@@ -479,7 +484,7 @@ impl SettingsWindow {
             })
             .collect();
         let mut side = div()
-            .w(px(SIDEBAR_WIDTH))
+            .w(ui(SIDEBAR_WIDTH))
             .flex_none()
             .h_full()
             .flex()
@@ -487,8 +492,8 @@ impl SettingsWindow {
             .bg(c.sidebar)
             .border_r(px(0.5))
             .border_color(c.divider)
-            .px(px(10.))
-            .pt(px(HEADER_HEIGHT))
+            .px(ui(10.))
+            .pt(ui(HEADER_HEIGHT))
             .child(nav(
                 "nav-general".into(),
                 Page::General,
@@ -509,10 +514,10 @@ impl SettingsWindow {
             ))
             .child(
                 div()
-                    .mt(px(14.))
-                    .mb(px(4.))
-                    .mx(px(8.))
-                    .text_size(px(11.))
+                    .mt(ui(14.))
+                    .mb(ui(4.))
+                    .mx(ui(8.))
+                    .text_size(ui(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.faint)
                     .child("Agent"),
@@ -542,12 +547,12 @@ impl SettingsWindow {
                 .id("nav-add")
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(8.))
-                .py(px(5.))
-                .rounded(px(6.))
+                .gap(ui(8.))
+                .px(ui(8.))
+                .py(ui(5.))
+                .rounded(ui(6.))
                 .text_color(c.muted)
-                .child(svg().path(PLUS_ICON).size(px(15.)).text_color(c.muted))
+                .child(svg().path(PLUS_ICON).size(ui(15.)).text_color(c.muted))
                 .child("Add directory…")
                 .active(|style| style.opacity(0.8))
                 .on_click(cx.listener(|this, _, window, cx| this.add_directory(window, cx))),
@@ -577,12 +582,12 @@ impl SettingsWindow {
             ),
         };
         div()
-            .h(px(HEADER_HEIGHT))
+            .h(ui(HEADER_HEIGHT))
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .px(px(22.))
+            .gap(ui(10.))
+            .px(ui(22.))
             .border_b(px(0.5))
             .border_color(c.divider)
             .window_control_area(WindowControlArea::Drag)
@@ -607,7 +612,7 @@ impl SettingsWindow {
                     .child(title),
             )
             .when_some(sub, |header, sub| {
-                header.child(div().text_size(px(12.)).text_color(c.faint).child(sub))
+                header.child(div().text_size(ui(12.)).text_color(c.faint).child(sub))
             })
             .when_some(
                 match self.page {
@@ -628,6 +633,7 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        theme::size_window(window, cx);
         let c = &Colors::get(cx);
         let error = AppSettings::global(cx)
             .read(cx)
@@ -642,9 +648,9 @@ impl Render for SettingsWindow {
                 .map_or(0, Rule::override_count);
             body.push(
                 div()
-                    .mx(px(4.))
-                    .mb(px(-4.))
-                    .text_size(px(11.5))
+                    .mx(ui(4.))
+                    .mb(ui(-4.))
+                    .text_size(ui(11.5))
                     .text_color(c.muted)
                     .child(match count {
                         0 => "Nothing overridden yet. Change any setting to override it for this directory.".to_owned(),
@@ -672,7 +678,7 @@ impl Render for SettingsWindow {
             .size_full()
             .font_family(editor::platform::ui_font())
             .flex()
-            .text_size(px(13.))
+            .text_size(ui(13.))
             .text_color(c.text)
             .key_context("Settings")
             .track_focus(&self.focus_handle)
@@ -690,10 +696,10 @@ impl Render for SettingsWindow {
                     .when_some(error, |main, error| {
                         main.child(
                             div()
-                                .px(px(22.))
-                                .py(px(6.))
+                                .px(ui(22.))
+                                .py(ui(6.))
                                 .bg(c.warning_soft)
-                                .text_size(px(12.))
+                                .text_size(ui(12.))
                                 .text_color(c.warning)
                                 .child(error),
                         )
@@ -707,15 +713,16 @@ impl Render for SettingsWindow {
                                 div()
                                     .id(("settings-scroll", page_key(self.page)))
                                     .size_full()
-                                    .overflow_y_scroll()
+                                    .overflow_scroll()
                                     .track_scroll(&self.scroll)
                                     .child(
                                         div()
                                             .flex()
                                             .flex_col()
-                                            .px(px(22.))
-                                            .pt(px(2.))
-                                            .pb(px(28.))
+                                            .min_w(ui(410.))
+                                            .px(ui(22.))
+                                            .pt(ui(2.))
+                                            .pb(ui(28.))
                                             .children(body),
                                     ),
                             )

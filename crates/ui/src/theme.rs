@@ -31,6 +31,8 @@ pub struct Theme {
     /// The size of the editors', preview's and chat's text relative to the
     /// default.
     pub zoom: f32,
+    pub ui_scale: f32,
+    scale_override: Option<u16>,
     /// Keeps the accessibility display options observer registered.
     _observer: system::AppearanceObserver,
 }
@@ -56,8 +58,12 @@ pub fn init(cx: &mut App) {
         reduce_transparency,
         palette: Palette::resolve(dark, reduce_transparency),
         zoom: 1.,
+        ui_scale: interface_scale(None, cx.text_scale_factor()),
+        scale_override: None,
         _observer: observer,
     });
+    cx.on_text_scale_factor_change(|cx| set_ui_scale(get(cx).scale_override, cx))
+        .detach();
 }
 
 /// Re-reads the system appearance and accessibility display options,
@@ -83,6 +89,40 @@ fn update(dark: bool, cx: &mut App) {
     theme.reduce_transparency = reduce_transparency;
     theme.palette = Palette::resolve(dark, reduce_transparency);
     cx.refresh_windows();
+}
+
+/// UI dimensions are specified at the default 16 pixel root size.
+pub fn ui(value: f32) -> gpui::Rems {
+    gpui::rems(value / 16.)
+}
+
+pub fn size_window(window: &mut Window, cx: &App) {
+    window.set_rem_size(gpui::px(16. * get(cx).ui_scale));
+}
+
+fn interface_scale(percent: Option<u16>, system: f32) -> f32 {
+    percent
+        .map_or(system, |value| f32::from(value) / 100.)
+        .clamp(0.75, 2.)
+}
+
+pub fn set_ui_scale(percent: Option<u16>, cx: &mut App) {
+    let scale = interface_scale(percent, cx.text_scale_factor());
+    if get(cx).scale_override != percent || get(cx).ui_scale != scale {
+        let theme = cx.global_mut::<Theme>();
+        theme.scale_override = percent;
+        theme.ui_scale = scale;
+        cx.refresh_windows();
+    }
+}
+
+#[test]
+fn ui_scale_follows_desktop_until_overridden() {
+    assert_eq!(interface_scale(None, 1.1538), 1.1538);
+    assert_eq!(interface_scale(Some(100), 1.1538), 1.);
+    assert_eq!(interface_scale(Some(125), 1.5), 1.25);
+    assert_eq!(interface_scale(Some(0), 1.), 0.75);
+    assert_eq!(interface_scale(None, 3.), 2.);
 }
 
 /// Sets the text zoom, limited to the range the layout supports and rounded
@@ -111,12 +151,25 @@ pub fn zoom_editor(style: EditorStyle, zoom: f32) -> EditorStyle {
 /// An empty editor styled by `style` from the palette and zoomed, restyled
 /// whenever the theme or zoom changes.
 pub fn editor(style: fn(&Palette) -> EditorStyle, cx: &mut App) -> Entity<Editor> {
+    styled_editor(style, |theme| theme.zoom, cx)
+}
+
+/// Text fields in controls follow interface sizing independently of the draft.
+pub fn field(style: fn(&Palette) -> EditorStyle, cx: &mut App) -> Entity<Editor> {
+    styled_editor(style, |theme| theme.ui_scale, cx)
+}
+
+fn styled_editor(
+    style: fn(&Palette) -> EditorStyle,
+    scale: fn(&Theme) -> f32,
+    cx: &mut App,
+) -> Entity<Editor> {
     cx.new(|cx| {
         let mut editor = Editor::new("", cx);
-        editor.set_style(zoom_editor(style(palette(cx)), get(cx).zoom), cx);
+        editor.set_style(zoom_editor(style(palette(cx)), scale(get(cx))), cx);
         editor.set_context_menu(Rc::new(context_menu));
         cx.observe_global::<Theme>(move |editor: &mut Editor, cx| {
-            let style = zoom_editor(style(palette(cx)), get(cx).zoom);
+            let style = zoom_editor(style(palette(cx)), scale(get(cx)));
             editor.set_style(style, cx);
         })
         .detach();

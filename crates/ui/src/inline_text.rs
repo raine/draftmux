@@ -16,9 +16,9 @@ use std::rc::Rc;
 use gpui::{
     App, AvailableSpace, BorderStyle, Bounds, Corners, CursorStyle, DispatchPhase, Edges, Element,
     ElementId, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ShapedLine, SharedString, Size, StrikethroughStyle, TextAlign,
-    TextRun, TransformationMatrix, UnderlineStyle, WhiteSpace, Window, fill, point, px, quad, size,
+    InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, ShapedLine, SharedString, Size, StrikethroughStyle, TextAlign, TextRun,
+    TransformationMatrix, UnderlineStyle, WhiteSpace, Window, fill, point, px, quad, size,
 };
 
 use crate::selectable::Select;
@@ -607,14 +607,6 @@ impl Element for InlineText {
     }
 }
 
-impl IntoElement for InlineText {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 /// The byte offset in the joined segments' text nearest `point`: on the line
 /// it is level with, clamped to the text above and below.
 fn index_at(laid: &Laid, bounds: Bounds<Pixels>, point: Point<Pixels>) -> usize {
@@ -1171,7 +1163,7 @@ mod tests {
     }
 
     impl Render for Tracked {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
             let paragraph = InlineText::new(vec![Segment {
                 text: "One two three".into(),
                 ..Default::default()

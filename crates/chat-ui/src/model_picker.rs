@@ -6,6 +6,7 @@
 //! provider and model ID, ↑/↓ move the highlight, Return picks and Escape
 //! dismisses.
 
+use draftmux_ui::theme::ui;
 use std::sync::Arc;
 
 use draftmux_agent::Model;
@@ -284,14 +285,14 @@ impl ModelPicker {
         let row = div()
             .id(ix)
             .w_full()
-            .h(ROW_HEIGHT)
+            .h(ui(ROW_HEIGHT.into()))
             .flex()
             .items_center()
             .px_2();
         match &self.rows[ix] {
             Row::Provider(name) => row
                 .pt_1()
-                .text_size(px(11.))
+                .text_size(ui(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.muted)
                 .child(name.clone())
@@ -300,13 +301,13 @@ impl ModelPicker {
                 let highlighted = self.highlight == Some(ix);
                 let current = self.current.as_ref() == Some(model);
                 let row = row
-                    .rounded(px(5.))
+                    .rounded(ui(5.))
                     .active(|style| style.opacity(0.8))
-                    .text_size(px(13.))
+                    .text_size(ui(13.))
                     .when(highlighted, |row| row.text_color(palette.on_accent))
                     .child(
                         div()
-                            .w(px(16.))
+                            .w(ui(16.))
                             .flex_none()
                             .child(if current { "✓" } else { "" }),
                     )
@@ -343,33 +344,33 @@ impl Render for ModelPicker {
             .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(PickerEvent::Dismissed)))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(PickerEvent::Dismissed)))
-            .w(WIDTH)
+            .w(ui(WIDTH.into()))
             .flex()
             .flex_col()
             .p_1()
             .gap_1()
             .bg(palette.menu)
-            .rounded(px(8.))
+            .rounded(ui(8.))
             .border_1()
             .border_color(palette.hairline)
             .shadow_lg()
             .text_color(palette.text)
             .child(
                 div()
-                    .h(px(28.))
+                    .h(ui(28.))
                     .mx_1()
                     .px_2()
                     .flex()
                     .items_center()
-                    .rounded(px(6.))
+                    .rounded(ui(6.))
                     .bg(palette.menu_field)
                     .border_1()
                     .border_color(palette.hairline)
-                    .text_size(px(13.))
+                    .text_size(ui(13.))
                     .when(!self.query.is_empty(), |field| {
                         field.child(SharedString::from(self.query.clone()))
                     })
-                    .child(div().w(px(1.)).h(px(15.)).bg(palette.accent))
+                    .child(div().w(px(1.)).h(ui(15.)).bg(palette.accent))
                     .when(self.query.is_empty(), |field| {
                         field.child(div().text_color(palette.faint).child("Search models"))
                     }),
@@ -379,7 +380,7 @@ impl Render for ModelPicker {
                     div()
                         .px_2()
                         .py_1()
-                        .text_size(px(12.))
+                        .text_size(ui(12.))
                         .text_color(palette.warning)
                         .child(SharedString::from(format!("⚠ {warning}"))),
                 )
@@ -391,7 +392,7 @@ impl Render for ModelPicker {
                         .py_1()
                         .flex()
                         .gap_2()
-                        .text_size(px(12.))
+                        .text_size(ui(12.))
                         .text_color(palette.muted)
                         .child(div().flex_1().child(status))
                         .when(retry, |row| {
@@ -419,7 +420,7 @@ impl Render for ModelPicker {
                         }),
                     )
                     .track_scroll(&self.scroll)
-                    .h(list_height),
+                    .h(ui(list_height.into())),
                 )
             })
     }

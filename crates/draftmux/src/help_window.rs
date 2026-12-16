@@ -1,6 +1,7 @@
 //! A compact reference to the app's features and their shortcuts, in a
 //! single reusable secondary window.
 
+use draftmux_ui::theme::ui;
 use gpui::{
     App, Context, FocusHandle, FontWeight, Global, KeyBinding, TitlebarOptions, Window,
     WindowBounds, WindowHandle, WindowOptions, actions, div, prelude::*, px, size,
@@ -129,7 +130,11 @@ pub fn open(cx: &mut App) {
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(440.), px(678.)), cx)),
+        window_bounds: Some(WindowBounds::centered(
+            None,
+            size(px(440.) * theme::get(cx).ui_scale, px(678.)),
+            cx,
+        )),
         titlebar: Some(TitlebarOptions {
             title: Some("Draftmux Help".into()),
             ..Default::default()
@@ -156,22 +161,23 @@ struct HelpWindow {
 
 impl Render for HelpWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        theme::size_window(window, cx);
         theme::sync_window(window, cx);
         let c = theme::palette(cx);
         let content = div()
             .id("help")
             .size_full()
             .overflow_y_scroll()
-            .pt(px(16.))
-            .px(px(24.))
-            .pb(px(20.))
+            .pt(ui(16.))
+            .px(ui(24.))
+            .pb(ui(20.))
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(ui(16.))
             .bg(c.pane)
             .text_color(c.text)
             .font_family(editor::platform::ui_font())
-            .text_size(px(13.))
+            .text_size(ui(13.))
             .key_context("Help")
             .track_focus(&self.focus)
             .on_action(|_: &CloseHelp, window, _| window.remove_window())
@@ -192,11 +198,11 @@ fn section(title: &str, rows: &[(&str, &str)], c: &Palette) -> gpui::Div {
         .flex_col()
         .child(
             div()
-                .pb(px(4.))
-                .mb(px(2.))
+                .pb(ui(4.))
+                .mb(ui(2.))
                 .border_b_1()
                 .border_color(c.hairline)
-                .text_size(px(11.))
+                .text_size(ui(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c.muted)
                 .child(title.to_owned()),
@@ -205,11 +211,11 @@ fn section(title: &str, rows: &[(&str, &str)], c: &Palette) -> gpui::Div {
             div()
                 .flex()
                 .items_baseline()
-                .py(px(2.))
+                .py(ui(2.))
                 .child(
                     div()
                         .flex_none()
-                        .w(px(if cfg!(target_os = "macos") { 96. } else { 150. }))
+                        .w(ui(if cfg!(target_os = "macos") { 96. } else { 150. }))
                         .text_color(c.muted)
                         .child(keys.to_string()),
                 )
