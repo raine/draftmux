@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.10.1 (2026-12-16)
+
+- New: Adjust menus and controls under Settings › General › UI scale
+  independently of draft text zoom. On Wayland, System follows the
+  desktop text scale when available.
+- Fix: Blank drafts and drafts started from a summary now use the
+  selected pi model and thinking level from the first message.
+
 ## v0.10.0 (2026-12-13)
 
 - New: Attach images to agent chat. Paste a screenshot, drop image files
