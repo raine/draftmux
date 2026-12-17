@@ -1350,6 +1350,16 @@ impl Chrome {
         } else {
             String::new()
         };
+        for pane in [&self.preview, &self.before_preview] {
+            if pane.read(cx).image_base != image_base {
+                pane.update(cx, |pane, cx| {
+                    // Images drawn from the old paths can have other sizes.
+                    pane.cache.clear();
+                    pane.image_base = image_base.clone();
+                    cx.notify();
+                });
+            }
+        }
         self.preview.update(cx, |this, cx| {
             if preview.is_none() {
                 this.cache.reset();
@@ -1359,11 +1369,6 @@ impl Chrome {
             this.copied_task = Task::ready(());
             this.document = preview;
             this.target = target;
-            if this.image_base != image_base {
-                // Images drawn from the old paths have other sizes.
-                this.cache.clear();
-                this.image_base = image_base;
-            }
             this.file_hint = file_hint;
             cx.notify();
         });
