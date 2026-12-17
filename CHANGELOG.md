@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.10.2 (2026-12-17)
+
+- Fix: The Before pane now shows local images when you review changes
+  instead of displaying their alt text.
+
 ## v0.10.1 (2026-12-16)
 
 - New: Adjust menus and controls under Settings › General › UI scale
