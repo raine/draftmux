@@ -323,7 +323,7 @@ impl SettingsWindow {
                     Agent::Opencode => {
                         OpencodeCatalog::global(cx).update(cx, |catalog, cx| catalog.reload(cx))
                     }
-                    Agent::Codex => Self::load_codex(&source, cx),
+                    Agent::Codex => Self::load_codex(source, cx),
                     Agent::Claude => {}
                 },
             },
