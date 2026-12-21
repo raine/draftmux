@@ -33,8 +33,8 @@ pub struct Args {
 
 #[derive(clap::Subcommand, Debug)]
 enum Command {
-    /// Install the skill for Codex, Claude Code, pi, opencode 2 and Google
-    /// Antigravity. Never replaces an existing skill it didn't install.
+    /// Install the skill for Claude Code, pi, opencode 2, Google Antigravity
+    /// and Codex. Never replaces an existing skill it didn't install.
     Install,
 }
 
@@ -125,8 +125,8 @@ fn install_main() -> Result<u8> {
         && agy.is_none()
     {
         anyhow::bail!(
-            "found no Codex (~/.codex), Claude Code (~/.claude), pi (~/.pi/agent), opencode (~/.config/opencode) \
-             or Antigravity (~/.gemini) config to install into"
+            "found no Claude Code (~/.claude), pi (~/.pi/agent), opencode (~/.config/opencode), \
+             Antigravity (~/.gemini) or Codex (~/.codex) config to install into"
         );
     }
 
@@ -237,7 +237,7 @@ fn agy_skills(home: &Path) -> Option<PathBuf> {
         .then(|| gemini.join("config").join("skills"))
 }
 
-/// Both Codex and Antigravity also read the shared ~/.agents/skills.
+/// Both Antigravity and Codex also read the shared ~/.agents/skills.
 fn install_stub(agent: &str, skills: &Path, agents_skills: &Path) -> Entry {
     let agents_skill = agents_skills.join(NAME);
     if is_skill(&agents_skill) {

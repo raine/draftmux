@@ -64,11 +64,9 @@ draftmux open "$@" --target github --note 'PR description for the retry change'
   lists, `plain` for plain text. Leave it out when the user hasn't said where
   the message goes; Draftmux then uses its default for the directory.
 - `--backend`: leave it out unless the user names the agent the draft should
-  run on, then pass `--backend codex`, `--backend claude`, `--backend pi`
-  or `--backend agy` (Google Antigravity). When switching between Codex
-  and another agent, use "Summary hand-off" below. An Antigravity draft
-  always starts from a summary.
-  With `--backend agy`, follow "Summary hand-off" below. Also pass
+  run on, then pass `--backend claude`, `--backend pi`, `--backend agy`
+  (Google Antigravity) or `--backend codex`. For Antigravity drafts and
+  when switching to or from Codex, follow "Summary hand-off" below. Also pass
   `--backend pi` when `open` reports that Claude Code or Antigravity can't be
   used and the user still wants the draft. A draft from an opencode session
   always runs on opencode; don't pass `--backend` for one. A draft from a
@@ -138,10 +136,9 @@ Keep what the message needs: where it goes and who reads it, what it is for,
 the facts and decisions its content relies on (with exact names, numbers,
 paths and links), the user's stated preferences on tone and wording, and
 wordings the user rejected. Leave out tool output, file contents and draft
-text. A Codex draft relies on the summary for context. Other agents can
-read files for details the summary leaves out, including the original
-conversation file from pi or Claude Code. When handing off from Codex,
-opencode or Antigravity, include everything the message needs from the
+text. Agents that can read files can consult the original pi or Claude Code
+transcript for more detail. When handing off from opencode, Antigravity or
+Codex, or drafting on Codex, include everything the message needs from the
 conversation.
 
 ## Draft fields

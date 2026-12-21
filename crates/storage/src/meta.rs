@@ -736,8 +736,8 @@ pub struct LinkedFile {
 }
 
 /// The session the draft was handed off from: a session file, or an
-/// Codex thread, opencode session or Antigravity conversation, which their agents keep in
-/// storage of their own and Draftmux names by ID.
+/// opencode session, Antigravity conversation or Codex thread identified
+/// by its ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     pub kind: SourceKind,
@@ -788,7 +788,7 @@ impl Source {
         }
     }
 
-    /// A Codex, opencode or Antigravity source names a session and no file, any
+    /// An opencode, Antigravity or Codex source names a session and no file, any
     /// other a file and no session.
     fn validate(&self) -> Result<(), String> {
         match (self.kind, &self.session_id) {

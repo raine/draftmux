@@ -7,7 +7,7 @@ the issue or the Slack update. But refining that message inside an agent
 harness sucks.
 
 Draftmux is an editor built for iterating on a message with an agent. Hand the
-message off from Codex, Claude Code, pi, opencode or Google Antigravity. It opens
+message off from Claude Code, pi, opencode, Google Antigravity or Codex. It opens
 next to a live preview of how it will look on GitHub, in Slack or wherever it's
 going. Edit it by hand, rewrite a selection with one click, or ask an agent
 forked from your session for changes in chat. When it's ready, tell your
@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/c01af06e-e89b-432c-b077-e68d4e0b0148
 ## Features
 
 - **Starts from your conversation.** The first draft is written by a fork of
-  your Codex, pi, Claude Code or opencode session, so it already knows what you've
+  your pi, Claude Code, opencode or Codex session, so it already knows what you've
   been working on.
 - **An agent that edits with you.** Ask for changes in chat, to the whole draft
   or only the passages you've selected. Paste a screenshot, drop image files
@@ -106,9 +106,10 @@ profile.
 
 ### Agents
 
-Drafts are written by Codex CLI, [pi](https://github.com/earendil-works/pi), Claude Code
-2.1.293 or later, Google Antigravity's `agy` 1.5.0 or later, or
-[opencode](https://opencode.ai) 2 or later. opencode 1 isn't supported.
+Drafts are written by [pi](https://github.com/earendil-works/pi), Claude Code
+2.1.293 or later, Google Antigravity's `agy` 1.5.0 or later,
+[opencode](https://opencode.ai) 2 or later, or Codex CLI. opencode 1 isn't
+supported.
 
 Draftmux looks for opencode 2 as `opencode2` or `opencode` on your login
 shell's PATH, then in `~/.opencode/bin` and, on macOS, in the OpenCode app. If
@@ -120,16 +121,16 @@ drafts work without any of them.
 
 ## Quick start
 
-1. Install the agent skill for Codex, Claude Code, pi, opencode and Antigravity:
+1. Install the agent skill for Claude Code, pi, opencode, Antigravity and Codex:
 
    ```sh
    draftmux skill install
    ```
 
-2. Hand the message off with `$draftmux PR description` in Codex,
-   `/draftmux PR description` in Claude Code or Antigravity's `agy`,
-   `/skill:draftmux PR description` in pi, or `@draftmux PR description`
-   in opencode.
+2. Hand the message off with `/draftmux PR description` in Claude Code or
+   Antigravity's `agy`, `/skill:draftmux PR description` in pi,
+   `@draftmux PR description` in opencode, or `$draftmux PR description`
+   in Codex.
 
 3. Polish the draft in Draftmux.
 
@@ -143,7 +144,7 @@ the agent it was created with. To draft a Claude Code session on pi instead
 (converted from the transcript), or to draft on Antigravity, set Backend in
 Settings, globally or for one directory. For a single draft, ask the skill
 (`/draftmux PR description, on pi`) or pass `--backend pi`, `--backend claude`,
-`--backend codex`, `--backend agy` or `--backend opencode` to `draftmux open`.
+`--backend agy`, `--backend opencode` or `--backend codex` to `draftmux open`.
 
 To draft on a model other than the one Settings chooses, ask the skill
 (`/draftmux PR description, use opus`) or pass `--model` to `draftmux open`:
@@ -154,14 +155,14 @@ effort or variant.
 `draftmux models` lists the models and thinking levels each agent offers; add
 `--backend` to list another agent's.
 
-Switching to or from Codex requires a summary. An opencode session always
-continues on opencode. Drafts from or on Antigravity start from a summary
-because Draftmux can't read agy's conversations. A hand-off from Antigravity
-can target any agent, including opencode.
+An opencode session always continues on opencode. Drafts from or on
+Antigravity start from a summary because Draftmux can't read agy's
+conversations. A hand-off from Antigravity can target any agent, including
+opencode. Switching to or from Codex requires a summary.
 
 A blank draft or a file opened for editing has no session to continue, so it
 can move to another agent: click the agent name above the chat and pick pi,
-Codex, Claude Code, Antigravity or OpenCode, whichever Draftmux can run. The new
+Claude Code, Antigravity, OpenCode or Codex, whichever Draftmux can run. The new
 agent starts a new conversation, and the draft's text stays as it is.
 
 ## Pictures in drafts
@@ -195,22 +196,6 @@ automatically.
 - Selection actions run in a throwaway fork of the draft's session with tools
   blocked.
 - The original agent reads the finished draft with `draftmux show`.
-
-## How it works with Codex
-
-- Sign in to the Codex CLI and put `codex` on your login shell's PATH.
-  `draftmux skill install` installs the skill under `$CODEX_HOME/skills`
-  (normally `~/.codex/skills`) unless it already exists in `~/.agents/skills`.
-- The skill uses `CODEX_THREAD_ID` to identify the conversation. Draftmux
-  forks it through `codex app-server` when you open the draft. Chat resumes
-  that fork. A summary handoff starts a fresh thread.
-- Codex runs read-only and returns proposed text. Draftmux applies it to
-  the draft if the saved text still matches what Codex saw.
-- Full selection actions use temporary forks. Window actions start with
-  just the text around the selection. Neither adds messages to chat.
-- Choose the drafting and selection models in Settings, or change the
-  draft's model and effort above chat. By default a fork inherits the
-  source thread's model and effort when Codex reports them.
 
 ## How it works with Claude Code
 
@@ -277,6 +262,22 @@ automatically.
   session using the OpenCode drafting model, or the source session's or
   opencode's default. A summary hand-off's agent can read files but not the
   original conversation.
+
+## How it works with Codex
+
+- Sign in to the Codex CLI and put `codex` on your login shell's PATH.
+  `draftmux skill install` installs the skill under `$CODEX_HOME/skills`
+  (normally `~/.codex/skills`) unless it already exists in `~/.agents/skills`.
+- The skill uses `CODEX_THREAD_ID` to identify the conversation. Draftmux
+  forks it through `codex app-server` when you open the draft. Chat resumes
+  that fork. A summary handoff starts a fresh thread.
+- Codex runs read-only and returns proposed text. Draftmux applies it to
+  the draft if the saved text still matches what Codex saw.
+- Full selection actions use temporary forks. Window actions start with
+  just the text around the selection. Neither adds messages to chat.
+- Choose the drafting and selection models in Settings, or change the
+  draft's model and effort above chat. By default a fork inherits the
+  source thread's model and effort when Codex reports them.
 
 ## Configuration
 

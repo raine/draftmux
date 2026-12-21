@@ -5,8 +5,7 @@
 //! if the app can't be reached.
 //!
 //! A draft runs on the backend `--backend` names, else the one Draftmux's
-//! settings give the source's directory. Codex forks a thread by ID through
-//! the app-server, or starts fresh with a summary. On pi, its pi
+//! settings give the source's directory. On pi, its pi
 //! session is forked from a pi source or converted from a Claude Code
 //! transcript. On Claude Code, a Claude Code transcript is continued as a
 //! native Claude Code session, forked from a snapshot of it taken into the
@@ -16,7 +15,8 @@
 //! archived fork of the session, or a new session in its directory for a
 //! summary hand-off. An Antigravity conversation (`--agy-conversation`) has
 //! no file Draftmux reads, so its draft always starts fresh from a summary,
-//! in the current directory, on any backend.
+//! in the current directory, on any backend. Codex forks a thread by ID
+//! through the app-server or starts fresh with a summary.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -42,7 +42,7 @@ use crate::{ipc, opencode, resources, source};
 /// request that reads, forks or creates a session.
 pub(crate) const FORK_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Create a draft from a Codex, pi, Claude Code, opencode or Antigravity session,
+/// Create a draft from a pi, Claude Code, opencode, Antigravity or Codex session,
 /// focus it in the app and print its ID.
 #[derive(clap::Args, Debug)]
 pub struct Args {
@@ -75,10 +75,10 @@ pub struct Args {
     #[arg(long, value_name="ID", conflicts_with_all=["session_file","source","opencode_session","agy_conversation"])]
     codex_thread: Option<uuid::Uuid>,
     /// Agent the draft runs on. Defaults to the directory's settings,
-    /// otherwise the source's agent. Codex forks a Codex thread. Switching
-    /// between Codex and another agent requires --summary. Claude Code
-    /// transcripts can also continue on pi. Antigravity requires --summary.
-    /// An opencode source always continues on opencode.
+    /// otherwise the source's agent. Claude Code transcripts can also
+    /// continue on pi. Antigravity requires --summary. An opencode source
+    /// always continues on opencode. Codex forks a Codex thread. Switching
+    /// to or from Codex requires --summary.
     #[arg(long, value_enum)]
     backend: Option<BackendArg>,
     /// Model the draft's agent runs on, in place of the drafting model
@@ -89,7 +89,7 @@ pub struct Args {
     #[arg(long)]
     model: Option<String>,
     /// Thinking level for `--model`: pi's thinking level (medium when
-    /// unset), Codex or Claude Code effort, opencode's variant or Antigravity's
+    /// unset), Claude Code or Codex effort, opencode's variant or Antigravity's
     /// thought level. Unset, the others use the model's default.
     #[arg(long, value_name = "LEVEL", requires = "model")]
     thinking: Option<String>,
@@ -120,7 +120,7 @@ pub struct Args {
     /// The summary read from stdin for `--summary`.
     #[arg(skip)]
     summary_text: Option<String>,
-    /// Override the calling shell's directory for Codex and Antigravity.
+    /// Override the calling shell's directory for Antigravity and Codex.
     #[arg(skip)]
     here: Option<PathBuf>,
 }
