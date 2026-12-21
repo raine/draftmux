@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.11.0 (2026-12-21)
+
+- New: Hand off a Codex conversation to Draftmux. Chat continues in a
+  fork of the original thread, and selection actions leave chat untouched.
+  Run `draftmux skill install`, then try `$draftmux PR description` in
+  Codex. [How it works with Codex](README.md#how-it-works-with-codex)
+
 ## v0.10.2 (2026-12-17)
 
 - Fix: The Before pane now shows local images when you review changes
