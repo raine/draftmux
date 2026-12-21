@@ -33,6 +33,8 @@ pub struct Resolved {
     pub profile: Sourced<Option<PathBuf>>,
     pub drafting_model: Sourced<DraftingModel<ModelOverride>>,
     pub selection_model: Sourced<SelectionModel<ModelOverride>>,
+    pub codex_drafting_model: Sourced<DraftingModel<String>>,
+    pub codex_selection_model: Sourced<SelectionModel<String>>,
     pub claude_drafting_model: Sourced<DraftingModel<String>>,
     pub claude_selection_model: Sourced<SelectionModel<String>>,
     pub opencode_drafting_model: Sourced<DraftingModel<OpencodeModel>>,
@@ -105,6 +107,16 @@ impl Settings {
             selection_model: pick(
                 &scopes,
                 |s| s.selection_model.as_ref(),
+                SelectionModel::Drafting,
+            ),
+            codex_drafting_model: pick(
+                &scopes,
+                |s| s.codex_drafting_model.as_ref(),
+                DraftingModel::Session,
+            ),
+            codex_selection_model: pick(
+                &scopes,
+                |s| s.codex_selection_model.as_ref(),
                 SelectionModel::Drafting,
             ),
             claude_drafting_model: pick(
@@ -398,6 +410,39 @@ mod tests {
         assert_eq!(
             json,
             serde_json::json!({"claude_selection_model": {"model": "haiku"}})
+        );
+    }
+
+    #[test]
+    fn codex_models_inherit_independently() {
+        let (_t, home) = home();
+        let mut settings = Settings::default();
+        settings.defaults.codex_drafting_model = Some(DraftingModel::Model("main".into()));
+        let mut rule = Rule::new(home.clone());
+        rule.scope.backend = Some(DraftBackend::Codex);
+        rule.scope.codex_selection_model = Some(SelectionModel::Model("quick".into()));
+        assert_eq!(rule.override_count(), 2);
+        settings.directories.push(rule);
+        let saved = serde_json::to_string(&settings).unwrap();
+        let resolved = serde_json::from_str::<Settings>(&saved)
+            .unwrap()
+            .resolve(&home, &home);
+        assert_eq!(resolved.backend.value, DraftBackend::Codex);
+        assert_eq!(
+            resolved
+                .codex_drafting_model
+                .value
+                .model()
+                .map(String::as_str),
+            Some("main")
+        );
+        assert_eq!(
+            resolved
+                .codex_selection_model
+                .value
+                .model()
+                .map(String::as_str),
+            Some("quick")
         );
     }
 

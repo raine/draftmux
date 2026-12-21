@@ -1494,6 +1494,7 @@ dependencies = [
  "draftmux-agent",
  "draftmux-chat-ui",
  "draftmux-claude-rpc",
+ "draftmux-codex-rpc",
  "draftmux-core",
  "draftmux-markup-view",
  "draftmux-opencode-rpc",
@@ -1579,6 +1580,20 @@ dependencies = [
  "draftmux-test-support",
  "futures",
  "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "draftmux-codex-rpc"
+version = "0.1.0"
+dependencies = [
+ "draftmux-agent",
+ "draftmux-process",
+ "draftmux-storage",
+ "futures",
  "serde",
  "serde_json",
  "tempfile",

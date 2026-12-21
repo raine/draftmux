@@ -22,19 +22,22 @@ pub enum AgentKind {
     Claude,
     Agy,
     Opencode,
+    Codex,
 }
 
 impl AgentKind {
-    pub const ALL: [AgentKind; 4] = [
+    pub const ALL: [AgentKind; 5] = [
         AgentKind::Pi,
         AgentKind::Claude,
         AgentKind::Agy,
         AgentKind::Opencode,
+        AgentKind::Codex,
     ];
 
     /// The agent `backend` runs on.
     pub fn of(backend: &Backend) -> Self {
         match backend {
+            Backend::Codex(_) => AgentKind::Codex,
             Backend::Pi(_) => AgentKind::Pi,
             Backend::Claude(_) => AgentKind::Claude,
             Backend::Agy(_) => AgentKind::Agy,
@@ -45,6 +48,7 @@ impl AgentKind {
     /// A stable name for the agent, as `--backend` spells it.
     pub fn key(self) -> &'static str {
         match self {
+            AgentKind::Codex => "codex",
             AgentKind::Pi => "pi",
             AgentKind::Claude => "claude",
             AgentKind::Agy => "agy",
@@ -61,6 +65,7 @@ impl AgentKind {
     pub fn name(self) -> &'static str {
         match self {
             AgentKind::Pi => "pi",
+            AgentKind::Codex => "Codex",
             AgentKind::Claude => "Claude Code",
             AgentKind::Agy => "Antigravity",
             AgentKind::Opencode => "OpenCode",
@@ -76,6 +81,14 @@ pub fn draft_settings(resolved: &Resolved, on_pi: bool) -> DraftSettings {
         settings.selection_model = None;
     }
     settings
+}
+
+pub fn codex(resolved: &Resolved) -> draftmux_storage::CodexSession {
+    draftmux_storage::CodexSession {
+        model: resolved.codex_drafting_model.value.model().cloned(),
+        selection_model: resolved.codex_selection_model.value.model().cloned(),
+        ..Default::default()
+    }
 }
 
 /// A new Claude Code session, created when it first runs, on the models
@@ -199,6 +212,7 @@ pub fn empty(
             )
             .map_err(|err| anyhow!("starting an opencode session: {err}"))
         }
+        AgentKind::Codex => Ok(Backend::Codex(codex(resolved))),
         AgentKind::Agy => Ok(Backend::Agy(AgySession::default())),
         AgentKind::Claude => {
             let config_dir = self::claude_config_dir(None, home, claude_config_dir);

@@ -117,10 +117,11 @@ fn create(store: &Store, settings: &Settings, path: PathBuf, env: &Env) -> Resul
 }
 
 /// The agent a new draft without a source session runs on: pi when the
-/// settings choose pi; Antigravity when they choose it and the app can run
+/// settings choose pi, Codex when they choose Codex, Antigravity when they choose it and the app can run
 /// agy; else Claude Code when the app can run it; else pi.
 pub fn agent_kind(resolved: &Resolved, env: &Env) -> AgentKind {
     match resolved.backend.value {
+        DraftBackend::Codex => AgentKind::Codex,
         DraftBackend::Agy if (env.agy)().is_ok() => AgentKind::Agy,
         DraftBackend::Agy | DraftBackend::Pi => AgentKind::Pi,
         DraftBackend::SameAsSource if (env.claude)().is_ok() => AgentKind::Claude,

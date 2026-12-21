@@ -21,6 +21,7 @@ pub fn available(env: &ShellEnv, pi_profile: Option<&Path>, home: &Path) -> Vec<
     AgentKind::ALL
         .into_iter()
         .filter(|kind| match kind {
+            AgentKind::Codex => crate::chat::codex_program(env).is_some(),
             AgentKind::Pi => {
                 env.pi().is_ok() && crate::source::settings_profile(pi_profile, home).is_dir()
             }
@@ -231,6 +232,7 @@ mod tests {
                 assert_eq!(claude.transcript, None);
                 assert_eq!(claude.selection_model.as_deref(), Some("haiku"));
             }
+            Backend::Codex(session) => assert_eq!(session, &Default::default()),
             Backend::Agy(agy) => assert_eq!(agy, &Default::default()),
             Backend::Opencode(opencode) => {
                 assert_eq!(opencode.session_id, "ses_new");
@@ -326,7 +328,7 @@ mod tests {
         use AgentKind::*;
         let all = AgentKind::ALL;
         let cases: [(Backend, &[AgentKind], &[AgentKind]); 7] = [
-            (Backend::pi("/p"), &all, &[Claude, Agy, Opencode]),
+            (Backend::pi("/p"), &all, &[Claude, Agy, Opencode, Codex]),
             (Backend::pi("/p"), &[Pi, Opencode], &[Opencode]),
             (Backend::pi("/p"), &[Pi], &[]),
             (Backend::pi("/p"), &[], &[]),
@@ -338,7 +340,7 @@ mod tests {
             (
                 Backend::Agy(Default::default()),
                 &all,
-                &[Pi, Claude, Opencode],
+                &[Pi, Claude, Opencode, Codex],
             ),
             (
                 Backend::Opencode(draftmux_storage::OpencodeSession {
@@ -348,7 +350,7 @@ mod tests {
                     selection_model: None,
                 }),
                 &all,
-                &[Pi, Claude, Agy],
+                &[Pi, Claude, Agy, Codex],
             ),
         ];
         for (backend, available, offered) in cases {
@@ -358,7 +360,7 @@ mod tests {
         let claude =
             crate::session::claude(&Settings::default().resolve(tmp.path(), tmp.path()), None);
         meta.backend = Backend::Claude(claude);
-        assert_eq!(targets(&meta, &all), [Pi, Agy, Opencode]);
+        assert_eq!(targets(&meta, &all), [Pi, Agy, Opencode, Codex]);
 
         // A draft that continues a session stays on its agent.
         meta.source = Some(Source::opencode("ses_src"));

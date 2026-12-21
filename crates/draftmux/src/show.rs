@@ -14,12 +14,16 @@ use clap::ArgGroup;
 use draftmux_storage::{Draft, FileState, SourceKind, Status, Store, Target};
 use serde::Serialize;
 
+pub(crate) fn thread_id(id: &str) -> Result<String, uuid::Error> {
+    uuid::Uuid::parse_str(id).map(|id| id.to_string())
+}
+
 /// Print a draft's text as the app last saved it.
 #[derive(clap::Args, Debug)]
 #[command(group(
     ArgGroup::new("draft")
         .required(true)
-        .args(["id", "source", "opencode_session", "agy_conversation"])
+        .args(["id", "source", "opencode_session", "agy_conversation", "codex_thread"])
 ))]
 pub struct Args {
     /// Draft ID, as printed by `draftmux open`.
@@ -38,6 +42,9 @@ pub struct Args {
     /// recently active one is shown.
     #[arg(long, value_name = "ID")]
     agy_conversation: Option<String>,
+    /// Codex thread the draft was handed off from.
+    #[arg(long, value_name = "ID", value_parser = crate::show::thread_id)]
+    codex_thread: Option<String>,
     /// Print the absolute path of the live draft.md instead of its text.
     #[arg(long, conflicts_with = "json")]
     path: bool,
@@ -54,6 +61,7 @@ impl Args {
             self.source.as_deref(),
             self.opencode_session.as_deref(),
             self.agy_conversation.as_deref(),
+            self.codex_thread.as_deref(),
         )
     }
 }
@@ -137,7 +145,7 @@ pub(crate) enum Lookup<'a> {
     Id(&'a str),
     /// A session file, as passed to `open`.
     File(&'a Path),
-    /// The ID of an opencode session or Antigravity conversation.
+    /// The ID of the source thread or conversation.
     Session(SourceKind, &'a str),
 }
 
@@ -148,7 +156,11 @@ impl<'a> Lookup<'a> {
         file: Option<&'a Path>,
         opencode: Option<&'a str>,
         agy: Option<&'a str>,
+        codex: Option<&'a str>,
     ) -> Self {
+        if let Some(thread) = codex {
+            return Lookup::Session(SourceKind::Codex, thread);
+        }
         match (id, file, opencode, agy) {
             (_, Some(file), _, _) => Lookup::File(file),
             (_, _, Some(session), _) => Lookup::Session(SourceKind::Opencode, session),
@@ -193,6 +205,7 @@ pub(crate) fn resolve(lookup: Lookup, store: &Store, err: &mut impl Write) -> Re
     });
     let missing = || match (&file, session) {
         (Some(file), _) => anyhow!("no draft from source {}", file.display()),
+        (None, Some((SourceKind::Codex, id))) => anyhow!("no draft from Codex thread {id}"),
         (None, Some((SourceKind::Agy, id))) => {
             anyhow!("no draft from Antigravity conversation {id}")
         }
@@ -623,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn agy_conversation_finds_drafts_handed_off_from_it() {
+    fn conversation_ids_find_drafts_by_agent() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::new(root.path());
         let new = |source: Source, text: &str| {
@@ -645,6 +658,11 @@ mod tests {
                 .unwrap();
             store.save_text(&draft.id, text).unwrap();
         };
+        let thread = uuid::Uuid::now_v7();
+        new(Source::codex(thread), "from codex");
+        let output = show(&store, &["--codex-thread", &thread.to_string()]);
+        output.result.unwrap();
+        assert_eq!(output.out, "from codex");
         new(Source::agy("conv-a"), "from a");
         new(Source::agy("ses_b"), "from agy b");
         let opencode = Source::opencode("ses_b");

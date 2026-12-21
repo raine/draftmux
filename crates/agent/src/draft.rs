@@ -135,6 +135,23 @@ impl Ledger {
     /// The context blocks of a prompt, given what the model saw, which
     /// count as sent.
     pub fn blocks(&mut self, context: &DraftContext, wording: &Wording) -> Vec<Block> {
+        self.blocks_with_text(
+            context,
+            wording,
+            fs::read_to_string(&context.draft_path).ok(),
+            MAX_SENT_DRAFT_BYTES,
+        )
+    }
+
+    /// Build context from the same snapshot used to detect concurrent edits.
+    /// Agents without a file reader need the entire draft in their prompt.
+    pub fn blocks_with_text(
+        &mut self,
+        context: &DraftContext,
+        wording: &Wording,
+        draft: Option<String>,
+        limit: usize,
+    ) -> Vec<Block> {
         let mut blocks = Vec::new();
         if !self.instructed {
             blocks.push(Block {
@@ -158,10 +175,10 @@ impl Ledger {
             self.target = Some(target);
         }
         // Saved before the prompt, so this is what the editor showed.
-        if let Ok(draft) = fs::read_to_string(&context.draft_path)
+        if let Some(draft) = draft
             && self.seen.as_ref() != Some(&draft)
         {
-            let text = if draft.len() > MAX_SENT_DRAFT_BYTES {
+            let text = if draft.len() > limit {
                 self.seen = None;
                 format!(
                     "{CONTEXT_TAG}\nThe draft file changed since you last {} it, and is too long \

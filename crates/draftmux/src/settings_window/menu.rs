@@ -60,6 +60,7 @@ pub(super) fn handoff_label(handoff: Handoff) -> SharedString {
 
 pub(super) fn backend_label(backend: DraftBackend) -> SharedString {
     match backend {
+        DraftBackend::Codex => "Codex".into(),
         DraftBackend::Pi => "pi".into(),
         DraftBackend::SameAsSource => "Same as source".into(),
         DraftBackend::Agy => "Antigravity".into(),
@@ -197,6 +198,7 @@ impl SettingsWindow {
             Field::Backend => values(
                 [
                     DraftBackend::SameAsSource,
+                    DraftBackend::Codex,
                     DraftBackend::Pi,
                     DraftBackend::Agy,
                 ],

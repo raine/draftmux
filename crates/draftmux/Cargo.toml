@@ -15,6 +15,7 @@ draftmux-agent = { path = "../agent" }
 draftmux-chat-ui = { path = "../chat-ui" }
 draftmux-acp-rpc = { path = "../acp-rpc" }
 draftmux-claude-rpc = { path = "../claude-rpc" }
+draftmux-codex-rpc = { path = "../codex-rpc" }
 draftmux-core = { path = "../core" }
 draftmux-markup-view = { path = "../markup-view" }
 draftmux-opencode-rpc = { path = "../opencode-rpc" }

@@ -21,6 +21,12 @@ pub(crate) fn agent_info(backend: Option<&Backend>) -> AgentInfo {
 /// The chat's names and icon for the agent `kind`.
 pub(crate) fn kind_info(kind: AgentKind) -> AgentInfo {
     match kind {
+        AgentKind::Codex => AgentInfo {
+            short_name: "Codex",
+            title: "Codex",
+            icon: draftmux_ui::assets::CODEX_ICON,
+            icon_size: 13.,
+        },
         AgentKind::Pi => AgentInfo {
             short_name: "pi",
             title: "Pi",
@@ -73,20 +79,27 @@ pub(crate) fn model_terms(
             // pi lists only `off` for a model that doesn't think.
             min_levels: 2,
         },
-        Backend::Claude(_) => ModelTerms {
-            prefix: "Claude",
-            unset: "default model",
-            prefix_model: true,
-            provider_tooltip: false,
-            unset_tooltip: Some("Continues on the session's own model"),
-            picker_scope: "Claude Code".into(),
-            thinking_needs_model: false,
-            thinking_heading: "Effort",
-            thinking_noun: "Effort",
-            no_thinking: "The model has no effort setting.",
-            auto_tooltip: Some("Claude Code picks the effort for the model."),
-            min_levels: 1,
-        },
+        Backend::Claude(_) | Backend::Codex(_) => {
+            let codex = matches!(backend, Backend::Codex(_));
+            ModelTerms {
+                prefix: if codex { "Codex" } else { "Claude" },
+                unset: "default model",
+                prefix_model: true,
+                provider_tooltip: false,
+                unset_tooltip: Some("Continues on the session's own model"),
+                picker_scope: if codex { "Codex" } else { "Claude Code" }.into(),
+                thinking_needs_model: false,
+                thinking_heading: "Effort",
+                thinking_noun: "Effort",
+                no_thinking: "The model has no effort setting.",
+                auto_tooltip: Some(if codex {
+                    "Codex picks the effort for the model."
+                } else {
+                    "Claude Code picks the effort for the model."
+                }),
+                min_levels: 1,
+            }
+        }
         // agy's model and thinking level are its session's configuration
         // options.
         Backend::Agy(_) => ModelTerms {

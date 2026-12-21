@@ -139,8 +139,7 @@ impl SettingsWindow {
             "Backend",
             vec![description(
                 c,
-                "Where Claude Code sessions continue when handed off without --backend. \
-                 pi sessions always continue on pi",
+                "Agent for new drafts. Switching to or from Codex requires a summary",
             )],
             own.backend.is_some(),
             inherited.map(|i| i.backend.source),
@@ -232,6 +231,8 @@ impl SettingsWindow {
         };
         let drafting = model_row(Agent::Pi, Role::Drafting, cx);
         let selection = model_row(Agent::Pi, Role::Selection, cx);
+        let codex_drafting = model_row(Agent::Codex, Role::Drafting, cx);
+        let codex_selection = model_row(Agent::Codex, Role::Selection, cx);
         let claude_drafting = model_row(Agent::Claude, Role::Drafting, cx);
         let claude_selection = model_row(Agent::Claude, Role::Selection, cx);
         let opencode_drafting = model_row(Agent::Opencode, Role::Drafting, cx);
@@ -267,6 +268,8 @@ impl SettingsWindow {
         }
         form.push(group_title(c, "Claude Code").into_any_element());
         form.push(group(c, vec![claude_drafting, claude_selection]).into_any_element());
+        form.push(group_title(c, "Codex").into_any_element());
+        form.push(group(c, vec![codex_drafting, codex_selection]).into_any_element());
         form.push(group_title(c, "OpenCode").into_any_element());
         form.push(group(c, vec![opencode_drafting, opencode_selection]).into_any_element());
         form

@@ -67,6 +67,24 @@ pub fn main(args: Args) -> Result<()> {
         }
     };
     let rows = match backend {
+        BackendArg::Codex => {
+            let env = shell_env::ShellEnv::capture();
+            let session = draftmux_storage::CodexSession {
+                home: var("CODEX_HOME").map(PathBuf::from),
+                ..Default::default()
+            };
+            let command =
+                crate::chat::codex_command(&env, &cwd, &session).map_err(anyhow::Error::msg)?;
+            draftmux_codex_rpc::models(command)
+                .map_err(anyhow::Error::msg)?
+                .into_iter()
+                .map(|m| Row {
+                    model: m.id,
+                    name: m.name,
+                    thinking: m.levels,
+                })
+                .collect()
+        }
         BackendArg::Pi => {
             let flag = args.pi_agent_dir.or_else(|| {
                 var("PI_SESSION_ID")
@@ -146,7 +164,7 @@ pub fn main(args: Args) -> Result<()> {
 
 /// The agent of the session that runs the command, from the variables its
 /// shell sets, as the skill's locator reads them.
-fn caller(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<SourceKind> {
+pub(crate) fn caller(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<SourceKind> {
     if var("OPENCODE_SESSION_ID").is_some() {
         Some(SourceKind::Opencode)
     } else if var("ANTIGRAVITY_CONVERSATION_ID").is_some() {
@@ -155,6 +173,8 @@ fn caller(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<SourceKind
         Some(SourceKind::Pi)
     } else if var("CLAUDE_CODE_SESSION_ID").is_some() {
         Some(SourceKind::Claude)
+    } else if var("CODEX_THREAD_ID").is_some() {
+        Some(SourceKind::Codex)
     } else {
         None
     }
@@ -165,9 +185,11 @@ fn caller(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<SourceKind
 fn default_backend(caller: Option<SourceKind>, configured: DraftBackend) -> BackendArg {
     match (caller, configured) {
         (Some(SourceKind::Opencode), _) => BackendArg::Opencode,
+        (_, DraftBackend::Codex) => BackendArg::Codex,
         (_, DraftBackend::Pi) => BackendArg::Pi,
         (_, DraftBackend::Agy) => BackendArg::Agy,
         (Some(SourceKind::Claude), DraftBackend::SameAsSource) => BackendArg::Claude,
+        (Some(SourceKind::Codex), DraftBackend::SameAsSource) => BackendArg::Codex,
         (Some(SourceKind::Agy), DraftBackend::SameAsSource) => BackendArg::Agy,
         (_, DraftBackend::SameAsSource) => BackendArg::Pi,
     }
@@ -175,6 +197,7 @@ fn default_backend(caller: Option<SourceKind>, configured: DraftBackend) -> Back
 
 fn product(backend: BackendArg) -> &'static str {
     match backend {
+        BackendArg::Codex => "Codex’s",
         BackendArg::Pi => "pi's",
         BackendArg::Claude => "Claude Code's",
         BackendArg::Agy => "Antigravity's",
@@ -264,6 +287,7 @@ mod tests {
         use DraftBackend::*;
         let cases = [
             (Some(SourceKind::Opencode), DraftBackend::Pi, Opencode),
+            (Some(SourceKind::Codex), SameAsSource, BackendArg::Codex),
             (Some(SourceKind::Claude), SameAsSource, Claude),
             (Some(SourceKind::Claude), DraftBackend::Pi, BackendArg::Pi),
             (Some(SourceKind::Pi), SameAsSource, BackendArg::Pi),
@@ -283,6 +307,7 @@ mod tests {
     #[test]
     fn caller_reads_the_locators_variables() {
         let only = |set: &'static str| move |name: &str| (name == set).then(|| "x".into());
+        assert_eq!(caller(only("CODEX_THREAD_ID")), Some(SourceKind::Codex));
         assert_eq!(caller(only("PI_SESSION_ID")), Some(SourceKind::Pi));
         assert_eq!(
             caller(only("CLAUDE_CODE_SESSION_ID")),

@@ -1,0 +1,18 @@
+[package]
+name = "draftmux-codex-rpc"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+draftmux-agent = { path = "../agent" }
+draftmux-process = { path = "../process" }
+draftmux-storage = { path = "../storage" }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["serde", "v7"] }
+
+[dev-dependencies]
+tempfile = "3"

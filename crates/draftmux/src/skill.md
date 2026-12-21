@@ -35,6 +35,8 @@ elif [ -n "${PI_SESSION_ID:-}" ]; then
 elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
   f=$(find -H "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -mindepth 2 -maxdepth 2 \
     -name "$CLAUDE_CODE_SESSION_ID.jsonl" -print -quit)
+elif [ -n "${CODEX_THREAD_ID:-}" ]; then
+  set -- --codex-thread "$CODEX_THREAD_ID"
 elif [ "${PI_CODING_AGENT:-}" = true ]; then
   echo "draftmux: pi didn't set PI_SESSION_ID for bash; a pi extension that replaces the bash tool may not pass it through" >&2
 fi
@@ -62,9 +64,11 @@ draftmux open "$@" --target github --note 'PR description for the retry change'
   lists, `plain` for plain text. Leave it out when the user hasn't said where
   the message goes; Draftmux then uses its default for the directory.
 - `--backend`: leave it out unless the user names the agent the draft should
-  run on, then pass `--backend claude`, `--backend pi` or `--backend agy`
-  (Google Antigravity). An Antigravity draft always starts from a summary:
-  with `--backend agy`, follow "Summary hand-off" below. Also pass
+  run on, then pass `--backend codex`, `--backend claude`, `--backend pi`
+  or `--backend agy` (Google Antigravity). When switching between Codex
+  and another agent, use "Summary hand-off" below. An Antigravity draft
+  always starts from a summary.
+  With `--backend agy`, follow "Summary hand-off" below. Also pass
   `--backend pi` when `open` reports that Claude Code or Antigravity can't be
   used and the user still wants the draft. A draft from an opencode session
   always runs on opencode; don't pass `--backend` for one. A draft from a
@@ -73,9 +77,10 @@ draftmux open "$@" --target github --note 'PR description for the retry change'
 - `--model`: leave it out unless the user names the model the draft should
   run on. On pi and opencode it is `provider/id`, such as
   `anthropic/claude-opus-5-5`; on Claude Code a model name or alias such as
-  `opus`. Unless the user gave the exact name, find it with
-  `draftmux models`, adding the same `--backend` as `open`; it lists one
-  model per line with the levels `--thinking` takes. Add `--thinking` only
+  `opus`, and on Codex the model ID from `draftmux models`. Unless the user
+  gave the exact name, find it with `draftmux models`, adding the same
+  `--backend` as `open`. It lists one model per line with the levels
+  `--thinking` takes. Add `--thinking` only
   when the user names a thinking level or effort, such as `high`.
 - `--note`: a short phrase naming the message, such as `'reply to Maya about
   the flaky CI job'`. Draftmux's agent already has this conversation's
@@ -83,6 +88,12 @@ draftmux open "$@" --target github --note 'PR description for the retry change'
   `'\''`.
 
 {{handoff}}
+
+When the user gives exact wording or asks for existing variants side by
+side, put that text unchanged in a temporary Markdown file and pass
+`--draft-file`. For two side-by-side variants use a Markdown table with
+one column per variant and `--target github`, unless the user specifies
+another format. Use a unique directory from `mktemp -d`.
 
 From a Google Antigravity session, always follow "Summary hand-off" below:
 Draftmux can't read an Antigravity conversation, so `open` needs a summary.
@@ -127,10 +138,11 @@ Keep what the message needs: where it goes and who reads it, what it is for,
 the facts and decisions its content relies on (with exact names, numbers,
 paths and links), the user's stated preferences on tone and wording, and
 wordings the user rejected. Leave out tool output, file contents and draft
-text. Draftmux's agent can read files for details the summary leaves out,
-and from pi or Claude Code also this conversation's file. From opencode or
-Antigravity it can't read this conversation at all, so the summary must hold
-everything the message needs from it.
+text. A Codex draft relies on the summary for context. Other agents can
+read files for details the summary leaves out, including the original
+conversation file from pi or Claude Code. When handing off from Codex,
+opencode or Antigravity, include everything the message needs from the
+conversation.
 
 ## Draft fields
 

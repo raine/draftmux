@@ -447,7 +447,10 @@ impl SelectionPopover {
                 .as_ref()
                 .is_some_and(|draft| match &draft.meta.backend {
                     Backend::Pi(pi) => pi.session_file.is_some(),
-                    Backend::Claude(_) | Backend::Agy(_) | Backend::Opencode(_) => true,
+                    Backend::Codex(_)
+                    | Backend::Claude(_)
+                    | Backend::Agy(_)
+                    | Backend::Opencode(_) => true,
                 })
     }
 

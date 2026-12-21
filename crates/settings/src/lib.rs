@@ -119,6 +119,10 @@ pub struct Scope {
     pub drafting_model: Option<DraftingModel<ModelOverride>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection_model: Option<SelectionModel<ModelOverride>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_drafting_model: Option<DraftingModel<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_selection_model: Option<SelectionModel<String>>,
     /// The model of drafts on Claude Code.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_drafting_model: Option<DraftingModel<String>>,
@@ -176,6 +180,8 @@ impl Rule {
             s.profile.is_some(),
             s.drafting_model.is_some(),
             s.selection_model.is_some(),
+            s.codex_drafting_model.is_some(),
+            s.codex_selection_model.is_some(),
             s.claude_drafting_model.is_some(),
             s.claude_selection_model.is_some(),
             s.opencode_drafting_model.is_some(),
@@ -235,6 +241,8 @@ impl<M> SelectionModel<M> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DraftBackend {
+    /// A native Codex fork, or a fresh thread with a summary.
+    Codex,
     /// pi, converting a Claude Code transcript to a pi session.
     Pi,
     /// The source's own agent: a Claude Code transcript continues on Claude

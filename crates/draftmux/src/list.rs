@@ -44,6 +44,8 @@ struct JsonDraft<'a> {
     /// The Antigravity conversation the draft was handed off from.
     #[serde(skip_serializing_if = "Option::is_none")]
     agy_conversation: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    codex_thread: Option<&'a str>,
     updated_at: DateTime<Utc>,
     path: PathBuf,
 }
@@ -109,6 +111,7 @@ fn run(
                     .filter(|s| s.session_id.is_none())
                     .map(|s| s.path.as_path()),
                 opencode_session: session_id(draft, SourceKind::Opencode),
+                codex_thread: session_id(draft, SourceKind::Codex),
                 agy_conversation: session_id(draft, SourceKind::Agy),
                 updated_at: draft.meta.updated_at,
                 path: draft.draft_path(),

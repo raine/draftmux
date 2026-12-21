@@ -82,6 +82,7 @@ type ClaudeRecords = futures::channel::mpsc::UnboundedReceiver<draftmux_claude_r
 /// Something a draft's agent asks the app to keep in its descriptor.
 #[derive(Debug, Clone)]
 pub enum Record {
+    Codex(draftmux_storage::CodexSession),
     Claude(draftmux_claude_rpc::Record),
     Agy(draftmux_acp_rpc::Record),
 }
@@ -697,6 +698,13 @@ impl ChatHost for DraftHost {
                 })
             });
             let (agent, events, records) = match &draft.meta.backend {
+                Backend::Codex(session) => {
+                    let mut command = codex_command(&env, &draft.meta.cwd, session)?;
+                    command.env("DRAFTMUX_DRAFT_PATH", draft.draft_path());
+                    let (agent, events, records) =
+                        draftmux_codex_rpc::agent(command, session.clone(), draft_context(&draft))?;
+                    (agent, events, Some(records.map(Record::Codex).boxed()))
+                }
                 Backend::Pi(pi) => {
                     let (agent, events) = pi_agent(&draft, pi, &env)?;
                     (agent, events, None)
@@ -775,6 +783,10 @@ impl ChatHost for DraftHost {
     fn header_detail(&self, id: &str, _cx: &App) -> Option<(String, String)> {
         let draft = self.draft(id)?;
         match &draft.meta.backend {
+            Backend::Codex(_) => Some((
+                "Draft only".into(),
+                "Codex runs read-only. Draftmux applies its proposed changes to the draft.".into(),
+            )),
             Backend::Claude(_) => Some((
                 "No project settings".to_owned(),
                 "Claude Code runs this draft without project settings, CLAUDE.md, hooks or MCP \
@@ -840,6 +852,7 @@ impl ChatHost for DraftHost {
             && let Some(source) = &draft.meta.source
         {
             let source = match source.kind {
+                SourceKind::Codex => "Codex",
                 SourceKind::Pi => "pi",
                 SourceKind::Claude => "Claude Code",
                 SourceKind::Opencode => "OpenCode",
@@ -978,6 +991,7 @@ pub fn record(backend: &mut Backend, record: &Record) {
     use draftmux_acp_rpc::Record as A;
     use draftmux_claude_rpc::Record as C;
     match (backend, record) {
+        (Backend::Codex(session), Record::Codex(updated)) => *session = updated.clone(),
         (Backend::Claude(claude), Record::Claude(record)) => match record {
             C::Transcript(path) => claude.transcript = Some(path.clone()),
             C::Model(model) => claude.model = Some(model.clone()),
@@ -991,6 +1005,23 @@ pub fn record(backend: &mut Backend, record: &Record) {
         },
         _ => {}
     }
+}
+
+pub(crate) fn codex_program(env: &ShellEnv) -> Option<PathBuf> {
+    env.find(if cfg!(windows) { "codex.exe" } else { "codex" })
+}
+
+pub(crate) fn codex_command(
+    env: &ShellEnv,
+    cwd: &Path,
+    session: &draftmux_storage::CodexSession,
+) -> Result<std::process::Command, String> {
+    let program=codex_program(env).ok_or("Codex wasn't found on your login shell's PATH. Install the Codex CLI and restart Draftmux.")?;
+    Ok(draftmux_codex_rpc::configure(
+        env.command(&program),
+        cwd,
+        session,
+    ))
 }
 
 fn pi_agent(

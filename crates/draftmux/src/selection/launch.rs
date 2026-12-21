@@ -10,6 +10,7 @@
 //!   with the extension blocking every tool call.
 //! - Claude Code continues a copy of the draft's conversation as a new
 //!   session that isn't saved, with no tools.
+//! - Codex starts an ephemeral fork of the draft's thread.
 //! - Antigravity runs in a new agy session of its own on agy's own setup
 //!   with every tool call rejected. It knows the conversation only from the
 //!   draft's hand-off summary, which the prompt carries.
@@ -36,6 +37,7 @@ pub(crate) enum Agent {
     Pi,
     Claude,
     Agy,
+    Codex,
     Opencode,
 }
 
@@ -45,6 +47,7 @@ impl Agent {
         match backend {
             DraftBackend::Pi(_) => Agent::Pi,
             DraftBackend::Claude(_) => Agent::Claude,
+            DraftBackend::Codex(_) => Agent::Codex,
             DraftBackend::Agy(_) => Agent::Agy,
             DraftBackend::Opencode(_) => Agent::Opencode,
         }
@@ -53,6 +56,7 @@ impl Agent {
     /// The agent's name in messages.
     pub fn name(self) -> &'static str {
         match self {
+            Agent::Codex => "Codex",
             Agent::Pi => "pi",
             Agent::Claude => "Claude Code",
             Agent::Agy => "Antigravity",
@@ -95,6 +99,19 @@ impl SelectionConfig {
     /// draft's may not fit.
     pub fn for_draft(meta: &Meta) -> Self {
         let settings = &meta.settings;
+        if let DraftBackend::Codex(session) = &meta.backend {
+            if let Some(model) = &session.selection_model {
+                return Self {
+                    model: Some(model.clone()),
+                    ..Self::default()
+                };
+            }
+            return Self {
+                model: session.model.clone(),
+                effort: session.effort.clone(),
+                ..Self::default()
+            };
+        }
         if let DraftBackend::Agy(agy) = &meta.backend {
             return Self {
                 model: agy.model.clone(),
@@ -134,7 +151,9 @@ impl SelectionConfig {
             (Some(effort), _, _) => format!("effort {effort}"),
             (None, Some(thinking), _) => format!("thinking {}", thinking.as_str()),
             (None, None, Agent::Pi) => "thinking of the session".to_owned(),
-            (None, None, Agent::Claude | Agent::Opencode) => "default effort".to_owned(),
+            (None, None, Agent::Codex | Agent::Claude | Agent::Opencode) => {
+                "default effort".to_owned()
+            }
             (None, None, Agent::Agy) => "default thinking".to_owned(),
         };
         format!("model {model}, {thinking}")
@@ -184,6 +203,21 @@ pub(crate) fn launch(
             config.model.clone(),
             config.effort.clone(),
         ),
+        DraftBackend::Codex(session) => {
+            if !fresh && session.thread_id.is_none() {
+                summary = meta.summary.clone();
+            }
+            Box::new(draftmux_codex_rpc::Selection {
+                command: crate::chat::codex_command(env, &cwd, session)?,
+                session: draftmux_storage::CodexSession {
+                    model: config.model.clone(),
+                    effort: config.effort.clone(),
+                    ..session.clone()
+                },
+                fresh,
+                descriptor: draft.dir.join("meta.json"),
+            })
+        }
         DraftBackend::Agy(_) => {
             let program = crate::chat::find_agy(env)?;
             let vars = env.vars().to_vec();
@@ -329,6 +363,22 @@ mod tests {
             created_at: Default::default(),
             updated_at: Default::default(),
         }
+    }
+
+    #[test]
+    fn codex_selection_inherits_effort_only_on_the_drafting_model() {
+        let mut session = draftmux_storage::CodexSession {
+            model: Some("main".into()),
+            effort: Some("high".into()),
+            ..Default::default()
+        };
+        let config = SelectionConfig::for_draft(&meta(DraftBackend::Codex(session.clone())));
+        assert_eq!(config.model, session.model);
+        assert_eq!(config.effort, session.effort);
+        session.selection_model = Some("quick".into());
+        let config = SelectionConfig::for_draft(&meta(DraftBackend::Codex(session)));
+        assert_eq!(config.model.as_deref(), Some("quick"));
+        assert_eq!(config.effort, None);
     }
 
     #[test]

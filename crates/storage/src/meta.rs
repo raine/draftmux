@@ -76,6 +76,7 @@ impl Meta {
                 })
             }),
             Backend::Claude(claude) => claude.transcript.is_some(),
+            Backend::Codex(session) => session.thread_id.is_some(),
             Backend::Agy(agy) => agy.transcript.is_some(),
             Backend::Opencode(_) => true,
         }
@@ -90,7 +91,7 @@ impl Meta {
     pub fn pi(&self) -> Option<&PiSession> {
         match &self.backend {
             Backend::Pi(pi) => Some(pi),
-            Backend::Claude(_) | Backend::Agy(_) | Backend::Opencode(_) => None,
+            Backend::Codex(_) | Backend::Claude(_) | Backend::Agy(_) | Backend::Opencode(_) => None,
         }
     }
 
@@ -99,11 +100,40 @@ impl Meta {
     pub(crate) fn validate(&self) -> Result<(), String> {
         if let Some(source) = &self.source {
             source.validate()?;
+            if source.kind == SourceKind::Codex
+                && !matches!(self.backend, Backend::Codex(_))
+                && self.summary.is_none()
+            {
+                return Err("continuing a Codex thread on another agent needs a summary".into());
+            }
             if source.kind == SourceKind::Agy && self.summary.is_none() {
                 return Err("a draft from an Antigravity conversation has no summary".into());
             }
         }
         let claude = match &self.backend {
+            Backend::Codex(session) => {
+                if session
+                    .home
+                    .as_ref()
+                    .is_some_and(|home| !home.is_absolute())
+                    || self.settings.selection_model.is_some()
+                {
+                    return Err("invalid Codex home or pi selection model on a Codex draft".into());
+                }
+                if let Some(source) = &self.source {
+                    if source.kind == SourceKind::Codex
+                        && source.session_id == session.thread_id.map(|id| id.to_string())
+                    {
+                        return Err("a Codex draft cannot resume its source thread".into());
+                    }
+                    if self.summary.is_none()
+                        && (source.kind != SourceKind::Codex || session.thread_id.is_none())
+                    {
+                        return Err("a Codex draft needs a fork or a summary".into());
+                    }
+                }
+                return Ok(());
+            }
             Backend::Pi(_) => return Ok(()),
             Backend::Agy(agy) => return self.validate_agy(agy),
             Backend::Claude(claude) => claude,
@@ -207,7 +237,8 @@ impl Meta {
         // a source.
         match self.source.as_ref().map(|source| source.kind) {
             Some(SourceKind::Opencode) | None => Ok(()),
-            Some(SourceKind::Agy) if opencode.fork.is_none() => Ok(()),
+            Some(SourceKind::Agy | SourceKind::Codex) if opencode.fork.is_none() => Ok(()),
+            Some(SourceKind::Codex) => Err("an opencode draft forks a Codex thread".into()),
             Some(SourceKind::Agy) => {
                 Err("an opencode draft forks an Antigravity conversation".into())
             }
@@ -237,8 +268,22 @@ pub fn is_agy_conversation_id(id: &str) -> bool {
 pub enum Backend {
     Pi(PiSession),
     Claude(ClaudeSession),
+    Codex(CodexSession),
     Agy(AgySession),
     Opencode(OpencodeSession),
+}
+
+/// The draft's own Codex thread. A fresh thread gets an ID on its first turn.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexSession {
+    pub thread_id: Option<uuid::Uuid>,
+    /// Turns inherited from the source, hidden in the draft's chat.
+    #[serde(default)]
+    pub earlier: usize,
+    pub home: Option<PathBuf>,
+    pub selection_model: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 impl Backend {
@@ -402,6 +447,7 @@ pub struct OpencodeModel {
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum BackendFile {
     Claude(ClaudeSession),
+    Codex(CodexSession),
     Agy(AgySession),
     Opencode(OpencodeSession),
 }
@@ -478,6 +524,10 @@ impl TryFrom<MetaFile> for Meta {
             (Some(BackendFile::Claude(_)), _, _) => {
                 return Err("a Claude draft has pi_session_file or pi_agent_dir".into());
             }
+            (Some(BackendFile::Codex(session)), None, None) => Backend::Codex(session),
+            (Some(BackendFile::Codex(_)), _, _) => {
+                return Err("a Codex draft has pi_session_file or pi_agent_dir".into());
+            }
             (Some(BackendFile::Agy(agy)), None, None) => Backend::Agy(agy),
             (Some(BackendFile::Agy(_)), _, _) => {
                 return Err("an Antigravity draft has pi_session_file or pi_agent_dir".into());
@@ -513,6 +563,7 @@ impl From<Meta> for MetaFile {
         let (backend, pi_session_file, pi_agent_dir) = match meta.backend {
             Backend::Pi(pi) => (None, Some(pi.session_file), Some(pi.agent_dir)),
             Backend::Claude(claude) => (Some(BackendFile::Claude(claude)), None, None),
+            Backend::Codex(session) => (Some(BackendFile::Codex(session)), None, None),
             Backend::Agy(agy) => (Some(BackendFile::Agy(agy)), None, None),
             Backend::Opencode(opencode) => (Some(BackendFile::Opencode(opencode)), None, None),
         };
@@ -685,7 +736,7 @@ pub struct LinkedFile {
 }
 
 /// The session the draft was handed off from: a session file, or an
-/// opencode session or Antigravity conversation, which their agents keep in
+/// Codex thread, opencode session or Antigravity conversation, which their agents keep in
 /// storage of their own and Draftmux names by ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
@@ -694,7 +745,7 @@ pub struct Source {
     /// a session named by ID.
     #[serde(default, skip_serializing_if = "is_empty_path")]
     pub path: PathBuf,
-    /// The opencode session's or Antigravity conversation's ID; none for a
+    /// The agent’s session ID; none for a
     /// session file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
@@ -707,6 +758,14 @@ impl Source {
             kind,
             path: path.into(),
             session_id: None,
+        }
+    }
+
+    pub fn codex(id: uuid::Uuid) -> Self {
+        Self {
+            kind: SourceKind::Codex,
+            path: PathBuf::new(),
+            session_id: Some(id.to_string()),
         }
     }
 
@@ -729,10 +788,17 @@ impl Source {
         }
     }
 
-    /// An opencode or Antigravity source names a session and no file, any
+    /// A Codex, opencode or Antigravity source names a session and no file, any
     /// other a file and no session.
     fn validate(&self) -> Result<(), String> {
         match (self.kind, &self.session_id) {
+            (SourceKind::Codex, Some(id))
+                if self.path.as_os_str().is_empty()
+                    && uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == *id) =>
+            {
+                Ok(())
+            }
+            (SourceKind::Codex, _) => Err("a Codex source needs a thread UUID and no path".into()),
             (SourceKind::Agy, Some(id)) if self.path.as_os_str().is_empty() => {
                 if is_agy_conversation_id(id) {
                     Ok(())
@@ -766,6 +832,7 @@ fn is_empty_path(path: &std::path::Path) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
+    Codex,
     Pi,
     Claude,
     Opencode,
@@ -802,6 +869,33 @@ mod tests {
   "created_at": "2026-11-08T10:00:00Z",
   "updated_at": "2026-11-08T11:30:00Z"
 }"#;
+
+    #[test]
+    fn codex_fork_keeps_its_source_distinct() {
+        let mut meta: Meta = serde_json::from_str(FIXTURE).unwrap();
+        let id = uuid::Uuid::now_v7();
+        meta.source = Some(Source::codex(id));
+        meta.settings.selection_model = None;
+        meta.backend = Backend::Codex(CodexSession {
+            thread_id: Some(uuid::Uuid::now_v7()),
+            earlier: 2,
+            model: Some("drafting".into()),
+            effort: Some("high".into()),
+            selection_model: Some("quick".into()),
+            ..Default::default()
+        });
+        let saved = serde_json::to_string(&meta).unwrap();
+        assert_eq!(serde_json::from_str::<Meta>(&saved).unwrap(), meta);
+        let Backend::Codex(codex) = &mut meta.backend else {
+            unreachable!()
+        };
+        codex.thread_id = Some(id);
+        assert!(meta.validate().is_err());
+        meta.backend = Backend::Codex(Default::default());
+        assert!(meta.validate().is_err());
+        meta.summary = Some("context".into());
+        meta.validate().unwrap();
+    }
 
     #[test]
     fn round_trips_through_json() {

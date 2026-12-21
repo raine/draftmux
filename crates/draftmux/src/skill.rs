@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use draftmux_pi_profiles::{AddedProfiles, Profile, detect};
 use draftmux_settings::{DraftBackend, Handoff, tilde_path};
+use draftmux_storage::SourceKind;
 
 /// The instructions the agent follows, printed by `draftmux skill`.
 const BODY: &str = include_str!("skill.md");
@@ -32,7 +33,7 @@ pub struct Args {
 
 #[derive(clap::Subcommand, Debug)]
 enum Command {
-    /// Install the skill for Claude Code, pi, opencode 2 and Google
+    /// Install the skill for Codex, Claude Code, pi, opencode 2 and Google
     /// Antigravity. Never replaces an existing skill it didn't install.
     Install,
 }
@@ -42,10 +43,9 @@ pub fn main(args: Args) -> Result<u8> {
     match args.command {
         None => {
             let (handoff, backend) = handoff_here();
-            // agy's shell sets it, and the agent runs `draftmux skill` there.
-            let from_agy =
-                std::env::var_os("ANTIGRAVITY_CONVERSATION_ID").is_some_and(|id| !id.is_empty());
-            let body = body(handoff, backend, from_agy);
+            let caller =
+                crate::models::caller(|name| std::env::var_os(name).filter(|v| !v.is_empty()));
+            let body = body(handoff, backend, caller);
             crate::write_output(&mut io::stdout().lock(), body.as_bytes()).map(|()| 0)
         }
         Some(Command::Install) => install_main(),
@@ -68,12 +68,18 @@ fn handoff_here() -> (Handoff, DraftBackend) {
 
 /// The instructions, saying which hand-off `handoff` makes the default.
 /// Drafts on Antigravity (`backend`), and drafts handed off from an
-/// Antigravity session (`from_agy`), always start from a summary.
-fn body(handoff: Handoff, backend: DraftBackend, from_agy: bool) -> String {
+/// Antigravity session, always start from a summary.
+fn body(handoff: Handoff, backend: DraftBackend, caller: Option<SourceKind>) -> String {
     let default = match (handoff, backend) {
-        _ if from_agy => {
+        _ if caller == Some(SourceKind::Agy) => {
             "This is a Google Antigravity session, which Draftmux can't read: always follow \
              \"Summary hand-off\" below."
+        }
+        (_, DraftBackend::Pi | DraftBackend::Agy) if caller == Some(SourceKind::Codex) => {
+            "Settings put this Codex draft on another agent. Follow \"Summary hand-off\" below. To keep full history, pass `--backend codex`."
+        }
+        (_, DraftBackend::Codex) if matches!(caller, Some(SourceKind::Pi | SourceKind::Claude)) => {
+            "Settings run this draft on Codex. Follow \"Summary hand-off\" below."
         }
         (_, DraftBackend::Agy) => {
             "Draftmux's settings run drafts from this directory on Google Antigravity, which \
@@ -108,9 +114,18 @@ fn install_main() -> Result<u8> {
     let claude = claude.is_dir().then_some(claude);
     let opencode = opencode_dirs(&home);
     let agy = agy_skills(&home);
-    if claude.is_none() && profiles.is_empty() && opencode.is_none() && agy.is_none() {
+    let codex = std::env::var_os("CODEX_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"));
+    if !codex.is_dir()
+        && claude.is_none()
+        && profiles.is_empty()
+        && opencode.is_none()
+        && agy.is_none()
+    {
         anyhow::bail!(
-            "found no Claude Code (~/.claude), pi (~/.pi/agent), opencode (~/.config/opencode) \
+            "found no Codex (~/.codex), Claude Code (~/.claude), pi (~/.pi/agent), opencode (~/.config/opencode) \
              or Antigravity (~/.gemini) config to install into"
         );
     }
@@ -122,7 +137,10 @@ fn install_main() -> Result<u8> {
         &agents_skills,
         opencode.as_ref(),
     );
-    entries.extend(agy.map(|skills| install_agy(&skills, &agents_skills)));
+    if codex.is_dir() {
+        entries.push(install_stub("Codex", &codex.join("skills"), &agents_skills));
+    }
+    entries.extend(agy.map(|skills| install_stub("Antigravity", &skills, &agents_skills)));
     let mut failed = false;
     for Entry {
         agent,
@@ -219,21 +237,19 @@ fn agy_skills(home: &Path) -> Option<PathBuf> {
         .then(|| gemini.join("config").join("skills"))
 }
 
-/// Installs the stub into agy's `skills` dir, unless agy reads the skill
-/// from `agents_skills` (`~/.agents/skills`) already. agy skips a skill
-/// without `name` in its frontmatter, which the stub has.
-fn install_agy(skills: &Path, agents_skills: &Path) -> Entry {
+/// Both Codex and Antigravity also read the shared ~/.agents/skills.
+fn install_stub(agent: &str, skills: &Path, agents_skills: &Path) -> Entry {
     let agents_skill = agents_skills.join(NAME);
     if is_skill(&agents_skill) {
         return Entry {
-            agent: "Antigravity".into(),
+            agent: agent.into(),
             path: agents_skill,
             outcome: Outcome::Reads,
         };
     }
     let path = skills.join(NAME);
     Entry {
-        agent: "Antigravity".into(),
+        agent: agent.into(),
         outcome: place(&path, Want::Stub),
         path,
     }
@@ -451,10 +467,20 @@ mod tests {
     #[test]
     fn the_setting_picks_the_default_hand_off() {
         use draftmux_settings::{DraftBackend, Handoff};
-        let full = super::body(Handoff::FullHistory, DraftBackend::SameAsSource, false);
-        let summary = super::body(Handoff::Summary, DraftBackend::Pi, false);
-        let agy = super::body(Handoff::FullHistory, DraftBackend::Agy, false);
-        let from_agy = super::body(Handoff::FullHistory, DraftBackend::SameAsSource, true);
+        let full = super::body(Handoff::FullHistory, DraftBackend::SameAsSource, None);
+        let summary = super::body(Handoff::Summary, DraftBackend::Pi, None);
+        let agy = super::body(Handoff::FullHistory, DraftBackend::Agy, None);
+        let from_agy = super::body(
+            Handoff::FullHistory,
+            DraftBackend::SameAsSource,
+            Some(SourceKind::Agy),
+        );
+        let cross = super::body(
+            Handoff::FullHistory,
+            DraftBackend::Pi,
+            Some(SourceKind::Codex),
+        );
+        assert!(cross.contains("Settings put this Codex draft on another agent"));
         for body in [&full, &summary, &agy, &from_agy] {
             assert!(!body.contains(super::HANDOFF));
             assert!(body.contains("--summary <<'DRAFTMUX_SUMMARY'"));
@@ -790,17 +816,17 @@ mod tests {
         assert_eq!(skills, home.join(".gemini/config/skills"));
         let agents = home.join(".agents/skills");
 
-        let entry = install_agy(&skills, &agents);
+        let entry = install_stub("Antigravity", &skills, &agents);
         assert_eq!(outcomes(&[entry]), ["Antigravity: Installed"]);
         let stub = fs::read_to_string(skills.join("draftmux/SKILL.md")).unwrap();
         assert_eq!(stub, STUB);
         assert!(stub.starts_with("---\nname: draftmux\n"));
-        let again = install_agy(&skills, &agents);
+        let again = install_stub("Antigravity", &skills, &agents);
         assert_eq!(outcomes(&[again]), ["Antigravity: Present"]);
 
         // A skill install didn't write is left alone.
         fs::write(skills.join("draftmux/SKILL.md"), "mine").unwrap();
-        let taken = install_agy(&skills, &agents);
+        let taken = install_stub("Antigravity", &skills, &agents);
         assert_eq!(outcomes(&[taken]), ["Antigravity: Taken"]);
         assert_eq!(
             fs::read_to_string(skills.join("draftmux/SKILL.md")).unwrap(),
@@ -809,13 +835,32 @@ mod tests {
 
         fs::create_dir_all(agents.join("draftmux")).unwrap();
         fs::write(agents.join("draftmux/SKILL.md"), STUB).unwrap();
-        let reads = install_agy(&home.join("elsewhere"), &agents);
+        let reads = install_stub("Antigravity", &home.join("elsewhere"), &agents);
         assert_eq!(outcomes(&[reads]), ["Antigravity: Reads"]);
         assert!(!home.join("elsewhere").exists());
     }
 
     /// Runs the skill's session locator with only `env`, and returns the
     /// arguments it leaves for Draftmux, or its error.
+    #[test]
+    fn codex_installs_in_its_own_home_unless_the_skill_is_shared() {
+        let root = tempfile::tempdir().unwrap();
+        let skills = root.path().join("custom/skills");
+        let shared = root.path().join(".agents/skills");
+        let entry = install_stub("Codex", &skills, &shared);
+        assert_eq!(outcomes(&[entry]), ["Codex: Installed"]);
+        assert_eq!(
+            fs::read_to_string(skills.join("draftmux/SKILL.md")).unwrap(),
+            STUB
+        );
+        fs::create_dir_all(shared.join(NAME)).unwrap();
+        fs::write(shared.join("draftmux/SKILL.md"), STUB).unwrap();
+        let other = root.path().join("other/skills");
+        let entry = install_stub("Codex", &other, &shared);
+        assert_eq!(outcomes(&[entry]), ["Codex: Reads"]);
+        assert!(!other.exists());
+    }
+
     #[cfg(unix)]
     fn locate(env: &[(&str, &str)]) -> Result<Vec<String>, String> {
         let start = BODY.find("## Locate this session").unwrap();
@@ -865,6 +910,10 @@ mod tests {
         assert_eq!(
             locate(&[("CLAUDE_CODE_SESSION_ID", "c1"), ("HOME", home)]).unwrap(),
             ["--source", &format!("{home}/.claude/projects/p/c1.jsonl")]
+        );
+        assert_eq!(
+            locate(&[("CODEX_THREAD_ID", "01940000-0000-7000-8000-000000000001")]).unwrap(),
+            ["--codex-thread", "01940000-0000-7000-8000-000000000001"]
         );
         let err = locate(&[("HOME", home)]).unwrap_err();
         assert!(err.contains("can't find this session's file"), "{err}");

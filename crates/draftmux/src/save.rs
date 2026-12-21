@@ -16,7 +16,7 @@ use draftmux_storage::{FileSave, Store};
 #[command(group(
     ArgGroup::new("draft")
         .required(true)
-        .args(["id", "source", "opencode_session", "agy_conversation"])
+        .args(["id", "source", "opencode_session", "agy_conversation", "codex_thread"])
 ))]
 pub struct Args {
     /// Draft ID, as printed by `draftmux open`.
@@ -35,6 +35,9 @@ pub struct Args {
     /// recently active one is saved.
     #[arg(long, value_name = "ID")]
     agy_conversation: Option<String>,
+    /// Codex thread the draft was handed off from.
+    #[arg(long, value_name = "ID", value_parser = crate::show::thread_id)]
+    codex_thread: Option<String>,
     /// Write the file even if it was changed or removed since the draft last
     /// read or wrote it.
     #[arg(long)]
@@ -48,6 +51,7 @@ impl Args {
             self.source.as_deref(),
             self.opencode_session.as_deref(),
             self.agy_conversation.as_deref(),
+            self.codex_thread.as_deref(),
         )
     }
 }

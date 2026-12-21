@@ -5,7 +5,8 @@
 //! if the app can't be reached.
 //!
 //! A draft runs on the backend `--backend` names, else the one Draftmux's
-//! settings give the source's directory, pi unless set. On pi, its pi
+//! settings give the source's directory. Codex forks a thread by ID through
+//! the app-server, or starts fresh with a summary. On pi, its pi
 //! session is forked from a pi source or converted from a Claude Code
 //! transcript. On Claude Code, a Claude Code transcript is continued as a
 //! native Claude Code session, forked from a snapshot of it taken into the
@@ -41,12 +42,12 @@ use crate::{ipc, opencode, resources, source};
 /// request that reads, forks or creates a session.
 pub(crate) const FORK_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Create a draft from a pi, Claude Code, opencode or Antigravity session,
+/// Create a draft from a Codex, pi, Claude Code, opencode or Antigravity session,
 /// focus it in the app and print its ID.
 #[derive(clap::Args, Debug)]
 pub struct Args {
     /// pi session file or Claude Code transcript to hand off from.
-    #[arg(required_unless_present_any = ["source", "opencode_session", "agy_conversation"])]
+    #[arg(required_unless_present_any = ["source", "opencode_session", "agy_conversation", "codex_thread"])]
     session_file: Option<PathBuf>,
     /// The session file to hand off from, as `show --source` takes it; the
     /// same as SESSION_FILE.
@@ -70,25 +71,25 @@ pub struct Args {
         conflicts_with_all = ["session_file", "source", "opencode_session"]
     )]
     agy_conversation: Option<String>,
-    /// Agent the draft runs on. `claude` continues a Claude Code transcript
-    /// as a native Claude Code session; a pi session can only continue on
-    /// pi, and an opencode session on opencode. `agy` starts a fresh Google
-    /// Antigravity session from the summary and needs `--summary`. A draft
-    /// from an Antigravity conversation can run on any of them. Defaults to
-    /// the backend Draftmux's settings give the session's directory, else
-    /// pi; Antigravity for an Antigravity conversation the settings don't
-    /// put on pi.
+    /// Fork this Codex thread (CODEX_THREAD_ID) in the current directory.
+    #[arg(long, value_name="ID", conflicts_with_all=["session_file","source","opencode_session","agy_conversation"])]
+    codex_thread: Option<uuid::Uuid>,
+    /// Agent the draft runs on. Defaults to the directory's settings,
+    /// otherwise the source's agent. Codex forks a Codex thread. Switching
+    /// between Codex and another agent requires --summary. Claude Code
+    /// transcripts can also continue on pi. Antigravity requires --summary.
+    /// An opencode source always continues on opencode.
     #[arg(long, value_enum)]
     backend: Option<BackendArg>,
     /// Model the draft's agent runs on, in place of the drafting model
     /// Draftmux's settings give the session's directory: `provider/id` on pi
-    /// and opencode, a model name or alias such as `opus` on Claude Code, and
-    /// a value of its model option on Antigravity. `draftmux models` lists
-    /// them.
+    /// and opencode, a model ID on Codex, a name or alias such as `opus`
+    /// on Claude Code, and a value of its model option on Antigravity.
+    /// `draftmux models` lists them.
     #[arg(long)]
     model: Option<String>,
     /// Thinking level for `--model`: pi's thinking level (medium when
-    /// unset), Claude Code's effort, opencode's variant or Antigravity's
+    /// unset), Codex or Claude Code effort, opencode's variant or Antigravity's
     /// thought level. Unset, the others use the model's default.
     #[arg(long, value_name = "LEVEL", requires = "model")]
     thinking: Option<String>,
@@ -119,8 +120,7 @@ pub struct Args {
     /// The summary read from stdin for `--summary`.
     #[arg(skip)]
     summary_text: Option<String>,
-    /// The directory a draft from an Antigravity conversation works in; the
-    /// current directory, agy's shell's, when unset.
+    /// Override the calling shell's directory for Codex and Antigravity.
     #[arg(skip)]
     here: Option<PathBuf>,
 }
@@ -130,6 +130,7 @@ pub(crate) enum BackendArg {
     Pi,
     Claude,
     Agy,
+    Codex,
     Opencode,
 }
 
@@ -312,6 +313,8 @@ enum Plan {
     ClaudeFresh,
     /// Antigravity, fresh from the summary.
     AgyFresh,
+    CodexFork,
+    CodexFresh,
     /// opencode, forking the opencode source session.
     OpencodeFork,
     /// opencode, fresh from the summary in a new session.
@@ -333,6 +336,7 @@ enum Refusal {
     NotOpencode,
     /// A pi session on Claude Code.
     NotClaude,
+    CodexNeedsSummary,
     /// A session file on Antigravity without a summary.
     AgyNeedsSummary,
     /// An Antigravity conversation without a summary.
@@ -352,6 +356,7 @@ impl Refusal {
                      out --backend {name}"
                 )
             }
+            Refusal::CodexNeedsSummary => "To hand off between Codex and another agent, pass --summary with the summary on stdin.".into(),
             Refusal::NotOpencode => format!(
                 "{source} isn't an opencode session, and opencode can only continue its own; \
                  pass --opencode-session with an opencode session's ID"
@@ -400,17 +405,24 @@ fn plan(
         (SourceKind::Pi, Some(BackendArg::Claude)) => return Err(Refusal::NotClaude),
         (_, Some(backend)) => backend,
         (_, None) => match configured.expect("the settings are resolved without --backend") {
+            DraftBackend::Codex => BackendArg::Codex,
             DraftBackend::Pi => BackendArg::Pi,
             DraftBackend::Agy => BackendArg::Agy,
             DraftBackend::SameAsSource => match source {
                 SourceKind::Pi => BackendArg::Pi,
                 SourceKind::Claude => BackendArg::Claude,
+                SourceKind::Codex => BackendArg::Codex,
                 SourceKind::Agy => BackendArg::Agy,
                 SourceKind::Opencode => BackendArg::Opencode,
             },
         },
     };
     match (backend, summary, source) {
+        (BackendArg::Codex, true, _) => Ok(Plan::CodexFresh),
+        (BackendArg::Codex, false, SourceKind::Codex) => Ok(Plan::CodexFork),
+        (BackendArg::Codex, false, _) | (_, false, SourceKind::Codex) => {
+            Err(Refusal::CodexNeedsSummary)
+        }
         (BackendArg::Pi, true, _) => Ok(Plan::PiFresh),
         (BackendArg::Pi, false, SourceKind::Pi) => Ok(Plan::PiFork),
         (BackendArg::Pi, false, _) => Ok(Plan::PiConvert),
@@ -600,6 +612,25 @@ fn create(args: &Args, store: &Store, agents: &Agents, settings: &Settings) -> R
                 }))
             })
         }
+        Plan::CodexFork | Plan::CodexFresh => {
+            handoff.check_cwd(plan)?;
+            let mut session = draftmux_storage::CodexSession {
+                home: std::env::var_os("CODEX_HOME")
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .map(std::path::absolute)
+                    .transpose()?,
+                effort: args.thinking.clone(),
+                ..session::codex(&resolved)
+            };
+            let env = shell_env::ShellEnv::capture();
+            let command =
+                crate::chat::codex_command(&env, cwd, &session).map_err(anyhow::Error::msg)?;
+            if let Some(id) = args.codex_thread.filter(|_| plan == Plan::CodexFork) {
+                draftmux_codex_rpc::fork(command, id, &mut session).map_err(anyhow::Error::msg)?;
+            }
+            store.create(new(), Backend::Codex(session))
+        }
         Plan::AgyFresh => {
             let new = new();
             handoff.check_cwd(plan)?;
@@ -702,6 +733,9 @@ fn override_model(
                     variant: thinking.map(str::to_owned),
                 });
         }
+        Plan::CodexFresh | Plan::CodexFork => {
+            resolved.codex_drafting_model.value = DraftingModel::Model(model.to_owned())
+        }
         Plan::AgyFresh => {}
     }
     Ok(())
@@ -716,6 +750,27 @@ fn find(
     home: &Path,
     summary: bool,
 ) -> Result<(Handoff, draftmux_settings::Resolved, Plan)> {
+    if let Some(id) = args.codex_thread {
+        let cwd = args.here.clone().map_or_else(std::env::current_dir, Ok)?;
+        let resolved = settings.resolve(&cwd, home);
+        let plan = plan(
+            SourceKind::Codex,
+            args.backend,
+            Some(resolved.backend.value),
+            summary,
+        )
+        .map_err(|why| anyhow!(why.message(&id.to_string())))?;
+        return Ok((
+            Handoff {
+                source: Source::codex(id),
+                label: format!("Codex thread {id}"),
+                cwd,
+                opencode: None,
+            },
+            resolved,
+            plan,
+        ));
+    }
     if let Some(id) = args.agy_conversation.as_deref() {
         // Draftmux doesn't read the conversation, so its draft works in the
         // current directory, once it has the summary it starts from.
@@ -773,7 +828,7 @@ fn find(
         .session_file
         .as_ref()
         .or(args.source.as_ref())
-        .expect("clap requires a session file, --opencode-session or --agy-conversation");
+        .expect("clap requires a session file or an agent session ID");
     // `show --source` matches this path exactly and normalizes its argument
     // the same way.
     let path = std::path::absolute(session_file)
@@ -2899,6 +2954,11 @@ cat > /dev/null
             parse(&["--source", "/s/a.jsonl"]).source,
             Some("/s/a.jsonl".into())
         );
+        let thread = "01940000-0000-7000-8000-000000000001";
+        assert!(try_parse(&["--codex-thread", thread]).is_ok());
+        assert!(try_parse(&["--codex-thread", "bad"]).is_err());
+        assert!(try_parse(&["--codex-thread", thread, "--source", "file"]).is_err());
+        assert!(try_parse(&["--codex-thread", thread, "--agy-conversation", "id"]).is_err());
         assert!(try_parse(&[]).is_err());
         assert!(try_parse(&["/s/a.jsonl", "--source", "/s/b.jsonl"]).is_err());
         assert!(try_parse(&["/s/a.jsonl", "--opencode-session", "ses_a"]).is_err());
@@ -2909,7 +2969,40 @@ cat > /dev/null
         assert!(try_parse(&["--agy-conversation", "c", "--pi-agent-dir", "/p"]).is_ok());
     }
 
-    /// Every source, `--backend` and summary, with the backend the settings
+    #[test]
+    fn codex_handoff() {
+        use BackendArg as B;
+        use SourceKind as S;
+        let same = Some(DraftBackend::SameAsSource);
+        assert_eq!(plan(S::Codex, None, same, false), Ok(Plan::CodexFork));
+        assert_eq!(plan(S::Codex, None, same, true), Ok(Plan::CodexFresh));
+        for source in [S::Pi, S::Claude] {
+            assert_eq!(
+                plan(source, None, Some(DraftBackend::Codex), false),
+                Err(Refusal::CodexNeedsSummary)
+            );
+            assert_eq!(
+                plan(source, Some(B::Codex), same, true),
+                Ok(Plan::CodexFresh)
+            );
+        }
+        assert_eq!(
+            plan(S::Codex, None, Some(DraftBackend::Pi), false),
+            Err(Refusal::CodexNeedsSummary)
+        );
+        assert_eq!(plan(S::Codex, Some(B::Pi), same, true), Ok(Plan::PiFresh));
+        assert_eq!(
+            plan(S::Codex, Some(B::Claude), same, true),
+            Ok(Plan::ClaudeFresh)
+        );
+        assert_eq!(plan(S::Codex, Some(B::Agy), same, true), Ok(Plan::AgyFresh));
+        assert_eq!(
+            plan(S::Opencode, Some(B::Codex), same, true),
+            Err(Refusal::OnlyOpencode(B::Codex))
+        );
+    }
+
+    /// File and conversation sources with the backend the settings
     /// give the source's directory: pi, the source's own agent, Antigravity.
     #[test]
     fn plan_decision_table() {

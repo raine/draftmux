@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};
 
+pub const CODEX_ICON: &str = "icons/codex.svg";
 pub const PI_ICON: &str = "icons/pi.svg";
 pub const CLAUDE_CODE_ICON: &str = "icons/claude-code.svg";
 pub const ANTIGRAVITY_ICON: &str = "icons/antigravity.svg";
@@ -50,6 +51,7 @@ pub const ALERT_WARNING_ICON: &str = "icons/alert-warning.svg";
 pub const ALERT_CAUTION_ICON: &str = "icons/alert-caution.svg";
 
 const ASSETS: &[(&str, &[u8])] = &[
+    (CODEX_ICON, include_bytes!("../assets/icons/codex.svg")),
     (PI_ICON, include_bytes!("../assets/icons/pi.svg")),
     (
         CLAUDE_CODE_ICON,

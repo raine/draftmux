@@ -42,6 +42,7 @@ impl Role {
 pub(super) enum Agent {
     Pi,
     Claude,
+    Codex,
     Opencode,
 }
 
@@ -120,6 +121,13 @@ models!(
     |model| model_ref(model).to_string().into()
 );
 models!(
+    Codex,
+    String,
+    codex_drafting_model,
+    codex_selection_model,
+    |model: &String| model.clone().into()
+);
+models!(
     Claude,
     String,
     claude_drafting_model,
@@ -150,6 +158,10 @@ macro_rules! with_models {
         match $agent {
             Agent::Pi => {
                 type $m = Pi;
+                $body
+            }
+            Agent::Codex => {
+                type $m = Codex;
                 $body
             }
             Agent::Claude => {
@@ -234,10 +246,43 @@ impl SettingsWindow {
         self.update_scope(|scope| M::write(scope, role, Some(Some(model))), cx);
     }
 
-    /// Opens the model picker of a pi or opencode field.
+    fn load_codex(picker: &Entity<ModelPicker>, cx: &mut Context<Self>) {
+        let ready = shell_env::ShellEnv::ready(cx);
+        picker.update(cx, |picker, cx| {
+            picker.set_models(ModelList::Loading, cx);
+            cx.spawn(async move |this, cx| {
+                let env = ready.await;
+                let list = cx
+                    .background_spawn(async move {
+                        let home = std::env::home_dir().ok_or("No home directory")?;
+                        let command = crate::chat::codex_command(&env, &home, &Default::default())?;
+                        draftmux_codex_rpc::models(command)
+                    })
+                    .await;
+                let models = match list {
+                    Ok(rows) => ModelList::Loaded(
+                        rows.into_iter()
+                            .map(|m| ModelRef::new("codex", m.id))
+                            .collect(),
+                    ),
+                    Err(e) => ModelList::Failed(e.into()),
+                };
+                this.update(cx, |picker, cx| picker.set_models(models, cx))
+                    .ok();
+            })
+            .detach();
+        });
+    }
     pub(super) fn open_picker(&mut self, slot: Slot, window: &mut Window, cx: &mut Context<Self>) {
         let resolved = self.resolved(cx);
         let (list_name, models, current) = match slot.agent {
+            Agent::Codex => (
+                "Codex".into(),
+                ModelList::Loading,
+                Codex::resolved(&resolved, slot.role)
+                    .0
+                    .map(|id| ModelRef::new("codex", id)),
+            ),
             Agent::Pi => {
                 let (profile, models) = self.profile_models(&self.profile_dir(&resolved), cx);
                 let current = Pi::resolved(&resolved, slot.role).0.map(model_ref);
@@ -257,29 +302,32 @@ impl SettingsWindow {
             picker.set_configured(current, cx);
             picker
         });
-        let subscription =
-            cx.subscribe_in(
-                &picker,
-                window,
-                move |this, _, event, window, cx| match event {
-                    PickerEvent::Picked(picked) => {
-                        this.picked(slot, picked, cx);
-                        this.close_picker(window, cx);
+        if slot.agent == Agent::Codex {
+            Self::load_codex(&picker, cx);
+        }
+        let subscription = cx.subscribe_in(
+            &picker,
+            window,
+            move |this, source, event, window, cx| match event {
+                PickerEvent::Picked(picked) => {
+                    this.picked(slot, picked, cx);
+                    this.close_picker(window, cx);
+                }
+                PickerEvent::Dismissed => this.close_picker(window, cx),
+                PickerEvent::Retry => match slot.agent {
+                    Agent::Pi => {
+                        let dir = this.profile_dir(&this.resolved(cx));
+                        ProfileCatalog::global(cx)
+                            .update(cx, |catalog, cx| catalog.reload(&dir, cx));
                     }
-                    PickerEvent::Dismissed => this.close_picker(window, cx),
-                    PickerEvent::Retry => match slot.agent {
-                        Agent::Pi => {
-                            let dir = this.profile_dir(&this.resolved(cx));
-                            ProfileCatalog::global(cx)
-                                .update(cx, |catalog, cx| catalog.reload(&dir, cx));
-                        }
-                        Agent::Opencode => {
-                            OpencodeCatalog::global(cx).update(cx, |catalog, cx| catalog.reload(cx))
-                        }
-                        Agent::Claude => {}
-                    },
+                    Agent::Opencode => {
+                        OpencodeCatalog::global(cx).update(cx, |catalog, cx| catalog.reload(cx))
+                    }
+                    Agent::Codex => Self::load_codex(&source, cx),
+                    Agent::Claude => {}
                 },
-            );
+            },
+        );
         window.focus(&picker.focus_handle(cx), cx);
         self.picker = Some((slot, picker, subscription));
         cx.notify();
@@ -316,6 +364,7 @@ impl SettingsWindow {
                 };
                 self.set_model::<Opencode>(role, model, cx);
             }
+            Agent::Codex => self.set_model::<Codex>(role, picked.id.clone(), cx),
             Agent::Claude => {}
         }
     }
@@ -402,7 +451,7 @@ impl SettingsWindow {
                 (availability(Some(list), &model) == Availability::Missing)
                     .then(|| format!("{model} isn't available in opencode"))
             }
-            Agent::Claude => None,
+            Agent::Claude | Agent::Codex => None,
         }
     }
 
@@ -421,11 +470,12 @@ impl SettingsWindow {
         let set = slot.is_set(own);
         let mut notes = vec![description(c, role.description())];
         if !slot.has_model(resolved) {
-            if slot
-                != (Slot {
-                    agent: Agent::Claude,
-                    role: Role::Selection,
-                })
+            if slot.agent != Agent::Codex
+                && slot
+                    != (Slot {
+                        agent: Agent::Claude,
+                        role: Role::Selection,
+                    })
             {
                 notes.push(
                     div()
@@ -456,7 +506,7 @@ impl SettingsWindow {
                     .0
                     .map(|model| variant_label(model.variant.as_deref())),
             )),
-            Agent::Claude => None,
+            Agent::Claude | Agent::Codex => None,
         };
         let menu = self.popup(
             Field::Model(slot),
